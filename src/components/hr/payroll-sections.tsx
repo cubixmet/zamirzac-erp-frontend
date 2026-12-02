@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { inr } from "@/lib/format";
+import { escapeHtml, inr } from "@/lib/format";
 import { activeEmps, departments, empById, months, payrollRuns, salaryHistory, slipFor, type Run, type Slip } from "@/data/hr";
 import { api } from "@/lib/api";
 import { useLiveEmployees } from "./attendance-sections";
@@ -289,7 +289,7 @@ export function printPayslip(slip: Slip, e: any) {
     <!DOCTYPE html>
     <html>
       <head>
-        <title>Payslip_${slip.id}_${(e.name || "Employee").replace(/\\s+/g, "_")}</title>
+        <title>Payslip_${escapeHtml(slip.id)}_${escapeHtml((e.name || "Employee").replace(/\s+/g, "_"))}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111; line-height: 1.4; padding: 20px; }
@@ -311,31 +311,31 @@ export function printPayslip(slip: Slip, e: any) {
       <body>
         <div class="header">
           <div>
-            <div class="company-name">${company.name}</div>
-            <div style="font-size: 12px; color: #475569;">${company.location}</div>
-            <div style="font-size: 12px; color: #475569;">GSTIN: ${company.gstin} · Phone: ${company.phone}</div>
+            <div class="company-name">${escapeHtml(company.name)}</div>
+            <div style="font-size: 12px; color: #475569;">${escapeHtml(company.location)}</div>
+            <div style="font-size: 12px; color: #475569;">GSTIN: ${escapeHtml(company.gstin)} · Phone: ${escapeHtml(company.phone)}</div>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 18px; font-weight: bold; color: #13213f;">PAYSLIP</div>
-            <div style="font-size: 13px; font-weight: 600; color: #475569;">${slip.month}</div>
-            <div style="font-size: 11px; color: #64748b;">Ref: ${slip.id}</div>
+            <div style="font-size: 13px; font-weight: 600; color: #475569;">${escapeHtml(slip.month)}</div>
+            <div style="font-size: 11px; color: #64748b;">Ref: ${escapeHtml(slip.id)}</div>
           </div>
         </div>
         <div class="meta-grid">
-          <div><div class="meta-label">Employee Name</div><div class="meta-val">${e.name || "—"}</div></div>
-          <div><div class="meta-label">Employee ID</div><div class="meta-val">${e.id || slip.emp}</div></div>
-          <div><div class="meta-label">Department</div><div class="meta-val">${e.dept || "General"}</div></div>
-          <div><div class="meta-label">Designation</div><div class="meta-val">${e.designation || "Staff"}</div></div>
-          <div><div class="meta-label">Paid Days / LOP</div><div class="meta-val">${slip.days} days / ${slip.lop} LOP</div></div>
-          <div><div class="meta-label">Bank Account</div><div class="meta-val">${e.bank || "Bank"} - ${e.account || "—"}</div></div>
+          <div><div class="meta-label">Employee Name</div><div class="meta-val">${escapeHtml(e.name || "—")}</div></div>
+          <div><div class="meta-label">Employee ID</div><div class="meta-val">${escapeHtml(e.id || slip.emp)}</div></div>
+          <div><div class="meta-label">Department</div><div class="meta-val">${escapeHtml(e.dept || "General")}</div></div>
+          <div><div class="meta-label">Designation</div><div class="meta-val">${escapeHtml(e.designation || "Staff")}</div></div>
+          <div><div class="meta-label">Paid Days / LOP</div><div class="meta-val">${escapeHtml(slip.days)} days / ${escapeHtml(slip.lop)} LOP</div></div>
+          <div><div class="meta-label">Bank Account</div><div class="meta-val">${escapeHtml(e.bank || "Bank")} - ${escapeHtml(e.account || "—")}</div></div>
         </div>
         <div class="tables-grid">
           <div>
             <table>
               <thead><tr><th>Earnings</th><th class="num">Amount (₹)</th></tr></thead>
               <tbody>
-                ${earn.filter(([, v]) => v).map(([l, v]) => `<tr><td>${l}</td><td class="num">${inr(v)}</td></tr>`).join("")}
-                <tr class="subtotal"><td>Total Earnings</td><td class="num">${inr(slip.gross)}</td></tr>
+                ${earn.filter(([, v]) => v).map(([l, v]) => `<tr><td>${escapeHtml(l)}</td><td class="num">${escapeHtml(inr(v))}</td></tr>`).join("")}
+                <tr class="subtotal"><td>Total Earnings</td><td class="num">${escapeHtml(inr(slip.gross))}</td></tr>
               </tbody>
             </table>
           </div>
@@ -343,15 +343,15 @@ export function printPayslip(slip: Slip, e: any) {
             <table>
               <thead><tr><th>Deductions</th><th class="num">Amount (₹)</th></tr></thead>
               <tbody>
-                ${ded.filter(([, v]) => v).map(([l, v]) => `<tr><td>${l}</td><td class="num">${inr(v)}</td></tr>`).join("")}
-                <tr class="subtotal"><td>Total Deductions</td><td class="num">${inr(slip.deductions)}</td></tr>
+                ${ded.filter(([, v]) => v).map(([l, v]) => `<tr><td>${escapeHtml(l)}</td><td class="num">${escapeHtml(inr(v))}</td></tr>`).join("")}
+                <tr class="subtotal"><td>Total Deductions</td><td class="num">${escapeHtml(inr(slip.deductions))}</td></tr>
               </tbody>
             </table>
           </div>
         </div>
         <div class="net-box">
           <span>Net Take-Home Pay</span>
-          <span>${inr(slip.net)}</span>
+          <span>${escapeHtml(inr(slip.net))}</span>
         </div>
         <div class="footer-note">
           This is a system-generated salary payslip for Zamirzac Solutions ERP. No physical signature is required.

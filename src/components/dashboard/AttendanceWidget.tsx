@@ -214,20 +214,6 @@ export function DashboardAttendanceWidget() {
     }
   };
 
-  const simulateInsideOffice = () => {
-    const targetBranch = activeBranch ?? {
-      id: 1,
-      name: office?.name ?? "Calicut HQ",
-      latitude: office?.lat ?? 11.2588,
-      longitude: office?.lng ?? 75.7804,
-      radius: office?.radius ?? 150,
-    };
-    setCoords({ lat: targetBranch.latitude, lng: targetBranch.longitude });
-    setDistMeters(15);
-    setLocationCheck("verified");
-    toast.info(`Simulating coordinates inside ${targetBranch.name} for testing.`);
-  };
-
   const confirmAttendance = async () => {
     if (!action || locationCheck !== "verified") return;
     const time = recordTime();
@@ -367,21 +353,12 @@ export function DashboardAttendanceWidget() {
             ) : locationCheck === "verified" ? (
               <LocationState good icon={<CheckCircle2 className="size-5" />} title="Location Verified" detail={`${activeBranch?.name ?? office?.name} · Verified GPS · Allowed radius ${activeBranch?.radius ?? office?.radius} m`} />
             ) : (
-              <div className="space-y-2">
-                <LocationState
-                  bad
-                  icon={<MapPinOff className="size-5" />}
-                  title="Outside Office Geofence"
-                  detail={`You are ${dynamicDistance}. Direct attendance punch is restricted to office premises.`}
-                />
-                <button
-                  type="button"
-                  onClick={simulateInsideOffice}
-                  className="text-xs text-primary hover:underline font-medium inline-block pl-1 cursor-pointer"
-                >
-                  📍 Developer Mode: Simulate Inside {activeBranch?.name ?? office?.name ?? "Office"}
-                </button>
-              </div>
+              <LocationState
+                bad
+                icon={<MapPinOff className="size-5" />}
+                title="Outside Office Geofence"
+                detail={`You are ${dynamicDistance}. Direct attendance punch is restricted to office premises.`}
+              />
             )}
 
             {action === "Check-in" && (

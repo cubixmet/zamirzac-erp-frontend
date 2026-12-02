@@ -44,7 +44,7 @@ export function AccountsOverview() {
           id: String(b.id),
           bank: b.bank_name || b.name,
           type: b.account_type || "Current",
-          accNo: b.account_number ? `···· ${b.account_number.slice(-4)}` : "—",
+          accNo: b.account_number_masked || (b.account_number ? `···· ${b.account_number.slice(-4)}` : "—"),
           ifsc: b.ifsc_code || "—",
           branch: b.branch_name || "Main",
           balance: Number(b.balance ?? 0),
@@ -567,6 +567,7 @@ export function JournalEntries() {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         const mapped: Journal[] = list.map((j: any) => ({
           id: j.entry_number || `JV-${j.id}`,
+          backendId: j.id,
           date: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           iso: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           ref: j.reference_number || "—",
@@ -687,6 +688,11 @@ export function JournalEntries() {
         getId={(j) => j.id}
         entity="journal entry"
         removeLabel="Void"
+        onDelete={async (j: any) => {
+          const targetId = j.backendId || j.id;
+          await api.post(`/finance/journal-entries/${targetId}/reverse/`, {});
+          loadJournalEntries(page, searchQuery, statusFilter, pageSize);
+        }}
         searchPlaceholder="Search entry, reference or account"
         filters={[{ label: "Status", get: (j) => j.status, options: ["Draft", "Posted", "Void"] }]}
         createLabel="New journal entry"
@@ -765,7 +771,7 @@ export function CashBank() {
           id: String(b.id),
           bank: b.bank_name || b.name,
           type: b.account_type || "Current",
-          accNo: b.account_number ? `···· ${b.account_number.slice(-4)}` : "—",
+          accNo: b.account_number_masked || (b.account_number ? `···· ${b.account_number.slice(-4)}` : "—"),
           ifsc: b.ifsc_code || "—",
           branch: b.branch_name || "Main",
           balance: Number(b.balance ?? 0),
@@ -925,7 +931,7 @@ export function CashBank() {
           />
         </TabsContent>
         <TabsContent value="transfers" className="mt-4">
-          <DataTable<Transfer> rows={transferRows} getId={(t) => t.id} entity="transfer" removeLabel="Void"
+          <DataTable<Transfer> rows={transferRows} getId={(t) => t.id} entity="transfer" removeLabel={null}
             search={(t) => `${t.id} ${t.from} ${t.to}`} filters={[{ label: "Status", get: (t) => t.status }]}
             createLabel="New transfer"
             onSave={handleTransferSave}
@@ -979,6 +985,7 @@ export function CashBank() {
 // ---------------- Receipts / Payments / Expenses / Income ----------------
 type Receipt = {
   id: string;
+  backendId?: number;
   date: string;
   iso: string;
   party: string;
@@ -1006,6 +1013,7 @@ export function Receipts() {
         const list = Array.isArray(payRes.value) ? payRes.value : (payRes.value?.results ?? []);
         const mapped: Receipt[] = list.map((p: any) => ({
           id: p.payment_number || `REC-${p.id}`,
+          backendId: p.id,
           date: p.payment_date || new Date().toISOString().slice(0, 10),
           iso: p.payment_date || new Date().toISOString().slice(0, 10),
           party: p.customer_name || p.customer?.name || "Customer",
@@ -1066,6 +1074,11 @@ export function Receipts() {
         <KpiCard label="Total receipts" value={String(receiptRows.length)} />
       </div>
       <DataTable<Receipt> rows={receiptRows} getId={(r) => r.id} entity="receipt" removeLabel="Void"
+        onDelete={async (r) => {
+          const targetId = r.backendId || r.id;
+          await api.post(`/sales/payments/${targetId}/void/`, { reason: "Receipt voided from UI" });
+          fetchReceipts();
+        }}
         search={(r) => `${r.id} ${r.party} ${r.ref} ${r.against}`} searchPlaceholder="Search receipt, customer or UTR"
         filters={[{ label: "Modes", get: (r) => r.mode }, { label: "Status", get: (r) => r.status }]}
         createLabel="New receipt"
@@ -1208,7 +1221,7 @@ export function Payments() {
         <KpiCard label="Salary & tax" value={inr(by("Salary") + by("Tax"))} />
         <KpiCard label="Pending approval" value={String(paymentRows.filter((p) => p.status === "Pending").length)} tone="down" hint="Needs sign-off" />
       </div>
-      <DataTable<Payment> rows={paymentRows} getId={(p) => p.id} entity="payment" removeLabel="Void"
+      <DataTable<Payment> rows={paymentRows} getId={(p) => p.id} entity="payment" removeLabel={null}
         search={(p) => `${p.id} ${p.party} ${p.ref}`} searchPlaceholder="Search payment, payee or UTR"
         filters={[{ label: "Categories", get: (p) => p.category }, { label: "Status", get: (p) => p.status }]}
         createLabel="New payment"

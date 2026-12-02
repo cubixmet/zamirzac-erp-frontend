@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { inr } from "@/lib/format";
+import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
 import { lineAmount, lineTax, type Invoice } from "@/data/sales";
 import { api, salesApi } from "@/lib/api";
@@ -289,6 +289,11 @@ export function SalesInvoices() {
         getId={(i) => i.id}
         entity="invoice"
         removeLabel="Void"
+        onDelete={async (i) => {
+          const targetId = i.backendId || i.id;
+          await api.post(`/sales/invoices/${targetId}/void/`, { reason: "Voided from UI" });
+          fetchInvoices(page, searchQuery, statusFilter, pageSize);
+        }}
         searchPlaceholder="Search invoice, customer or PO"
         filters={[{ label: "Status", get: (i) => i.status, options: ["Draft", "Pending", "Partial", "Paid"] }]}
         extraActions={[
@@ -337,13 +342,6 @@ export function SalesInvoices() {
           },
         ]}
         form={(i) => <FormGrid fields={[{ label: "Customer", value: i?.customer, wide: true }, { label: "Due date", value: i?.due }, { label: "Customer PO", value: i?.po }, { label: "Salesperson", value: i?.salesperson }, { label: "Status", value: i?.status, options: ["Draft", "Pending", "Partial", "Paid"] }]} />}
-        onDelete={async (i) => {
-          if (i.backendId) {
-            await api.delete(`/sales/invoices/${i.backendId}/`);
-            toast.success(`Invoice ${i.id} voided`);
-            fetchInvoices(page, searchQuery, statusFilter, pageSize);
-          }
-        }}
         detail={(i) => (
           <div className="space-y-4">
             <DetailGrid items={[["Customer", i.customer], ["Date", i.date], ["Due", i.due], ["PO", i.po], ["Total", inr(i.grand)], ["Balance", inr(i.balance)]]} />
@@ -604,7 +602,7 @@ export function printPaymentReceipt(p: CP) {
     <!DOCTYPE html>
     <html>
       <head>
-        <title>PaymentReceipt_${p.id}_${(p.customer || "Customer").replace(/\\s+/g, "_")}</title>
+        <title>PaymentReceipt_${escapeHtml(p.id)}_${escapeHtml((p.customer || "Customer").replace(/\s+/g, "_"))}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111; line-height: 1.5; padding: 24px; }
@@ -626,28 +624,28 @@ export function printPaymentReceipt(p: CP) {
       <body>
         <div class="header">
           <div>
-            <div class="company-name">${company.name}</div>
-            <div style="font-size: 12px; color: #475569;">${company.location}</div>
-            <div style="font-size: 12px; color: #475569;">GSTIN: ${company.gstin} · Phone: ${company.phone} · Email: ${company.email}</div>
+            <div class="company-name">${escapeHtml(company.name)}</div>
+            <div style="font-size: 12px; color: #475569;">${escapeHtml(company.location)}</div>
+            <div style="font-size: 12px; color: #475569;">GSTIN: ${escapeHtml(company.gstin)} · Phone: ${escapeHtml(company.phone)} · Email: ${escapeHtml(company.email)}</div>
           </div>
           <div class="title-block">
             <h1>Payment Receipt</h1>
-            <div style="font-size: 14px; font-weight: 600; color: #334155; margin-top: 4px;">${p.id}</div>
-            <div style="font-size: 12px; color: #64748b;">Date: ${p.date}</div>
+            <div style="font-size: 14px; font-weight: 600; color: #334155; margin-top: 4px;">${escapeHtml(p.id)}</div>
+            <div style="font-size: 12px; color: #64748b;">Date: ${escapeHtml(p.date)}</div>
           </div>
         </div>
 
         <div class="amount-card">
           <div class="amount-label">Amount Received</div>
-          <div class="amount-val">${inr(p.amount)}</div>
-          <div style="font-size: 12px; color: #15803d; margin-top: 4px;">Status: <strong>${p.status}</strong></div>
+          <div class="amount-val">${escapeHtml(inr(p.amount))}</div>
+          <div style="font-size: 12px; color: #15803d; margin-top: 4px;">Status: <strong>${escapeHtml(p.status)}</strong></div>
         </div>
 
         <div class="meta-box">
-          <div class="meta-item"><span class="meta-label">Received From (Customer)</span><span class="meta-value">${p.customer}</span></div>
-          <div class="meta-item"><span class="meta-label">Payment Mode</span><span class="meta-value">${p.mode}</span></div>
-          <div class="meta-item"><span class="meta-label">Against Invoice</span><span class="meta-value">${p.invoice}</span></div>
-          <div class="meta-item"><span class="meta-label">Reference / UTR</span><span class="meta-value">${p.ref}</span></div>
+          <div class="meta-item"><span class="meta-label">Received From (Customer)</span><span class="meta-value">${escapeHtml(p.customer)}</span></div>
+          <div class="meta-item"><span class="meta-label">Payment Mode</span><span class="meta-value">${escapeHtml(p.mode)}</span></div>
+          <div class="meta-item"><span class="meta-label">Against Invoice</span><span class="meta-value">${escapeHtml(p.invoice)}</span></div>
+          <div class="meta-item"><span class="meta-label">Reference / UTR</span><span class="meta-value">${escapeHtml(p.ref)}</span></div>
         </div>
 
         <div class="footer">
@@ -727,6 +725,11 @@ export function CustomerPayments() {
         getId={(p) => p.id}
         entity="payment"
         removeLabel="Void"
+        onDelete={async (p) => {
+          const targetId = p.backendId || p.id;
+          await api.post(`/sales/payments/${targetId}/void/`, { reason: "Receipt voided from UI" });
+          fetchPayments();
+        }}
         search={(p) => `${p.id} ${p.customer} ${p.invoice} ${p.ref}`}
         filters={[{ label: "Modes", get: (p) => p.mode }, { label: "Status", get: (p) => p.status }]}
         extraActions={[
@@ -983,7 +986,7 @@ export function CreditNotes() {
         rows={rows}
         getId={(c) => c.id}
         entity="credit note"
-        removeLabel="Void"
+        removeLabel="Delete"
         search={(c) => `${c.id} ${c.customer} ${c.against}`}
         filters={[{ label: "Status", get: (c) => c.status }]}
         createLabel="Issue credit note"
@@ -1016,7 +1019,7 @@ export function CreditNotes() {
         onDelete={async (c) => {
           if (c.backendId) {
             await api.delete(`/sales/credit-notes/${c.backendId}/`);
-            toast.success(`Credit note ${c.id} voided`);
+            toast.success(`Credit note ${c.id} deleted`);
             fetchCreditNotes();
           }
         }}

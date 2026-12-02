@@ -17,6 +17,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { inr } from "@/lib/format";
 import { RATE, distanceBetween, empById, employees, places, getTravelRates, type Place, type Travel } from "@/data/hr";
 import { api, getStoredUser } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { M, Person, axis, sum, tip } from "./common";
 import { useLiveEmployees } from "./attendance-sections";
 import { LeafletRouteMap } from "./LeafletRouteMap";
@@ -80,6 +81,7 @@ export function useLiveTravelClaims() {
           return {
             id: t.code || `TRV-${t.id}`,
             emp: t.employee_code || (typeof t.employee === "object" ? t.employee?.code : t.employee) || "EMP-SALMAN",
+            empName: t.employee_name || "",
             iso: t.claim_date,
             date: t.claim_date ? new Date(t.claim_date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—",
             from: matchedFrom,
@@ -191,8 +193,19 @@ export function TravelDashboard() {
 
 export function TravelRecords() {
   const nav = useNavigate();
+  const canApproveTravel = useCan("Approve", "Employees");
+  const currentUser = getStoredUser();
   const { claims: rows, refresh } = useLiveTravelClaims();
   const [act, setAct] = useState<{ t: Travel; to: Travel["status"] } | null>(null);
+
+  const isOwnClaim = (t: Travel) => {
+    const empObj = empById(t.emp);
+    const uEmail = (currentUser?.email || "").trim().toLowerCase();
+    const uName = (currentUser?.name || "").trim().toLowerCase();
+    if (uEmail && empObj?.email && empObj.email.trim().toLowerCase() === uEmail) return true;
+    const empName = (empObj?.name || (t as any).empName || "").trim().toLowerCase();
+    return Boolean(uName && empName && empName === uName);
+  };
 
   const handleDelete = async (t: Travel) => {
     try {
@@ -238,8 +251,8 @@ export function TravelRecords() {
         onRowClick={(t) => nav({ to: "/travel/view/$id", params: { id: t.id } })}
         extraActions={[
           { label: "Open details", onClick: (t) => nav({ to: "/travel/view/$id", params: { id: t.id } }) },
-          { label: "Approve", icon: <Check className="size-4" />, show: (t) => t.status === "Submitted", onClick: (t) => setAct({ t, to: "Approved" }) },
-          { label: "Reject", icon: <X className="size-4" />, show: (t) => t.status === "Submitted", onClick: (t) => setAct({ t, to: "Rejected" }) },
+          { label: "Approve", icon: <Check className="size-4" />, show: (t) => canApproveTravel && !isOwnClaim(t) && t.status === "Submitted", onClick: (t) => setAct({ t, to: "Approved" }) },
+          { label: "Reject", icon: <X className="size-4" />, show: (t) => canApproveTravel && !isOwnClaim(t) && t.status === "Submitted", onClick: (t) => setAct({ t, to: "Rejected" }) },
         ]}
         columns={[
           {

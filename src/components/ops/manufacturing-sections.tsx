@@ -20,6 +20,7 @@ import { currentUser } from "@/lib/user";
 import { boms as seedBoms, itemName, users, type Bom, type BomLine, type Item, type ProductionOrder } from "@/data/ops";
 import { ops, useOps } from "@/data/ops-store";
 import { api } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { TypeBadge, axis, qty, short, sum, tip } from "./common";
 
 const M = ({ children }: { children: React.ReactNode }) => <span className="text-muted-foreground">{children}</span>;
@@ -703,6 +704,7 @@ export function NewProductionOrder() {
 
 export function ProductionOrders() {
   const { items } = useOps();
+  const canEditMfg = useCan("Edit", "Manufacturing");
   const nav = useNavigate();
   const [orders, setOrders] = useState<(ProductionOrder & { backendId?: number; lines?: any[]; productName?: string })[]>([]);
   const [view, setView] = useState<(ProductionOrder & { backendId?: number; lines?: any[]; productName?: string }) | null>(null);
@@ -758,10 +760,10 @@ export function ProductionOrders() {
         filters={[{ label: "Statuses", get: (p) => p.status }, { label: "Assigned", get: (p) => p.assigned }]}
         detail={(p) => <DetailGrid items={[["Product", itemName(p.product)], ["Planned", qty(p.planned)], ["Produced", qty(p.produced)], ["Wastage", qty(p.wastage)], ["Date", p.date], ["Assigned", p.assigned], ["For", p.customer], ["Batch", p.batch], ["Status", p.status]]} />}
         extraActions={[
-          { label: "Plan", show: (p) => p.status === "Draft", onClick: (p) => setStatus(p, "Planned") },
-          { label: "Start production", icon: <Play className="size-4" />, show: (p) => p.status === "Planned", onClick: (p) => { const b = bomFor(p.product); if (b && requirement(b, p.planned, items).some((r) => r.short > 0)) toast.error("Materials short — resolve shortages first"); else setStatus(p, "In Production"); } },
-          { label: "Complete production", icon: <CheckCircle2 className="size-4" />, show: (p) => p.status === "In Production", onClick: setComplete },
-          { label: "Cancel order", icon: <XCircle className="size-4" />, show: (p) => p.status !== "Completed" && p.status !== "Cancelled", onClick: setCancel },
+          { label: "Plan", show: (p) => canEditMfg && p.status === "Draft", onClick: (p) => setStatus(p, "Planned") },
+          { label: "Start production", icon: <Play className="size-4" />, show: (p) => canEditMfg && p.status === "Planned", onClick: (p) => { const b = bomFor(p.product); if (b && requirement(b, p.planned, items).some((r) => r.short > 0)) toast.error("Materials short — resolve shortages first"); else setStatus(p, "In Production"); } },
+          { label: "Complete production", icon: <CheckCircle2 className="size-4" />, show: (p) => canEditMfg && p.status === "In Production", onClick: setComplete },
+          { label: "Cancel order", icon: <XCircle className="size-4" />, show: (p) => canEditMfg && p.status !== "Completed" && p.status !== "Cancelled", onClick: setCancel },
         ]}
         columns={[
           { key: "id", header: "Order", sort: (p) => p.id, render: (p) => <span className="font-medium text-accent">{p.id}</span> },
@@ -776,7 +778,7 @@ export function ProductionOrders() {
         <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle>{view?.id} · {view ? itemName(view.product) : ""}</DialogTitle><DialogDescription>{view?.customer} · assigned to {view?.assigned}</DialogDescription></DialogHeader>
           {view ? <div className="max-h-[60vh] space-y-3 overflow-auto"><DetailGrid items={[["Status", <StatusBadge key="s" status={view.status} />], ["Planned", qty(view.planned)], ["Produced", qty(view.produced)], ["Wastage", qty(view.wastage)], ["Production date", view.date], ["Batch", view.batch]]} />{view.notes ? <p className="text-sm"><M>Notes:</M> {view.notes}</p> : null}<RequirementPreview product={view.product} planned={view.planned} lines={view.lines} /></div> : null}
-          <DialogFooter>{view?.status === "In Production" ? <Button onClick={() => { setComplete(view); setView(null); }}><CheckCircle2 className="size-4" /> Complete production</Button> : null}</DialogFooter>
+          <DialogFooter>{canEditMfg && view?.status === "In Production" ? <Button onClick={() => { setComplete(view); setView(null); }}><CheckCircle2 className="size-4" /> Complete production</Button> : null}</DialogFooter>
         </DialogContent>
       </Dialog>
       {complete ? <CompletionDialog order={complete} onClose={() => setComplete(null)} onCompleted={fetchOrders} /> : null}

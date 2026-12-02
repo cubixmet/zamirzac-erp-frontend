@@ -761,6 +761,7 @@ export interface BackendNotification {
   link: string;
   read: boolean;
   is_read?: boolean;
+  is_broadcast?: boolean;
   when: string;
   created_at?: string;
 }

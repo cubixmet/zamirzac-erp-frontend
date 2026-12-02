@@ -15,7 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, ApiError, purchasesApi } from "@/lib/api";
+import { api, ApiError, getStoredUser, purchasesApi } from "@/lib/api";
 import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
 import type { Attachment } from "@/data/sales";
@@ -678,6 +678,11 @@ export function PurchaseBills() {
             { label: "Stages", get: (b) => b.stage, options: ["Draft", "Under review", "Confirmed", "Posted"] },
           ]}
           removeLabel="Void"
+          onDelete={async (b: any) => {
+            const targetId = b.backendId || b.id;
+            await api.post(`/purchases/bills/${targetId}/void/`, { reason: "Voided from UI" });
+            fetchBills(page, searchQuery, stageFilter, pageSize);
+          }}
           serverSide={{
             totalCount,
             page,
@@ -884,6 +889,8 @@ export function NewBill() {
   const nav = useNavigate();
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
+  const [branchId, setBranchId] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [billNo, setBillNo] = useState("SCM/26-27/512");
   const [billDate, setBillDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -897,7 +904,16 @@ export function NewBill() {
     Promise.all([
       api.get<any>("/parties/suppliers/"),
       api.get<any>("/catalog/items/"),
-    ]).then(([supRes, itemRes]) => {
+      api.get<any>("/branches/?active_only=true").catch(() => []),
+    ]).then(([supRes, itemRes, branchRes]) => {
+      const bList = Array.isArray(branchRes) ? branchRes : (branchRes?.results ?? []);
+      setBranchesList(bList);
+      const userBranchId = getStoredUser()?.branch_id;
+      if (userBranchId && bList.some((b: any) => String(b.id) === String(userBranchId))) {
+        setBranchId(String(userBranchId));
+      } else if (bList.length > 0) {
+        setBranchId(String(bList[0].id));
+      }
       const sList = Array.isArray(supRes) ? supRes : (supRes?.results ?? []);
       const mappedSups = sList.map((s: any) => ({
         id: String(s.id),
@@ -997,7 +1013,7 @@ export function NewBill() {
         };
       });
 
-      const payload = {
+      const payload: Record<string, any> = {
         supplier: targetSupId,
         supplier_bill_no: billNo.trim(),
         bill_date: billDate,
@@ -1006,6 +1022,12 @@ export function NewBill() {
         paid_amount: String(paid || 0),
         lines: linesPayload,
       };
+      if (branchId) {
+        payload["branch"] = Number(branchId);
+      } else if (branchesList.length > 1 && stage === "Posted") {
+        toast.error("Please select a branch/warehouse before posting the bill");
+        return;
+      }
 
       const res = await api.post<any>("/purchases/bills/", payload);
       toast.success(`Purchase bill ${res?.code || ""} created successfully`);
@@ -1042,13 +1064,23 @@ export function NewBill() {
       />
       <Steps steps={billSteps} current={step} />
       <Panel title="Supplier & bill">
-        <div className="grid gap-4 md:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-5">
           <Field label="Supplier" required>
             <Select value={supplierId} onValueChange={setSupplierId} disabled={step > 0}>
               <SelectTrigger><SelectValue placeholder="Select supplier" /></SelectTrigger>
               <SelectContent>
                 {suppliersList.map((s) => (
                   <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Branch / Warehouse" required={branchesList.length > 1}>
+            <Select value={branchId} onValueChange={setBranchId} disabled={step > 0 || branchesList.length === 0}>
+              <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
+              <SelectContent>
+                {branchesList.map((b) => (
+                  <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -1157,6 +1189,8 @@ export function AiDocuments() {
   // Real backend dependencies
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
+  const [branchId, setBranchId] = useState<string>("");
   const [loadingDeps, setLoadingDeps] = useState(true);
 
   // Extracted header fields
@@ -1204,10 +1238,18 @@ export function AiDocuments() {
           tax: Number(i.default_tax_rate) || 18,
         }));
       }).catch(() => []),
-    ]).then(([sups, itms]) => {
+      api.get<any>("/branches/?active_only=true").then((res: any) => (Array.isArray(res) ? res : res?.results || [])).catch(() => []),
+    ]).then(([sups, itms, branches]) => {
       if (!active) return;
       setSuppliersList(sups);
       setCatalogItems(itms);
+      setBranchesList(branches);
+      const userBranchId = getStoredUser()?.branch_id;
+      if (userBranchId && branches.some((b: any) => String(b.id) === String(userBranchId))) {
+        setBranchId(String(userBranchId));
+      } else if (branches.length > 0) {
+        setBranchId(String(branches[0].id));
+      }
       setLoadingDeps(false);
     });
     return () => {
@@ -1532,7 +1574,7 @@ export function AiDocuments() {
       const isPost = targetStage === "Posted" || targetStage === "Confirmed";
       const billStage = isPost ? "Draft" : targetStage;
 
-      const payload = {
+      const payload: Record<string, any> = {
         supplier: targetSupId,
         supplier_bill_no: invoiceNumber.trim(),
         bill_date: billDate || new Date().toISOString().split("T")[0],
@@ -1542,6 +1584,12 @@ export function AiDocuments() {
         notes: `AI processed from ${file?.name || "purchase invoice"}. Place of Supply: ${placeOfSupply}`,
         lines: linesPayload,
       };
+      if (branchId) {
+        payload["branch"] = Number(branchId);
+      } else if (branchesList.length > 1 && isPost) {
+        toast.error("Please select a branch/warehouse before posting the bill");
+        return;
+      }
 
       const res = await api.post<any>("/purchases/bills/", payload);
       const billId = res.id;
@@ -1925,6 +1973,23 @@ export function AiDocuments() {
                     <p className="text-sm font-medium text-foreground">{dueDate || "—"}</p>
                   )}
                 </div>
+
+                {/* Branch / Warehouse */}
+                {branchesList.length > 0 ? (
+                  <div className="space-y-1 sm:col-span-2">
+                    <span className="text-xs font-medium text-muted-foreground">Branch / Warehouse</span>
+                    <Select value={branchId} onValueChange={setBranchId}>
+                      <SelectTrigger className="h-8">
+                        <SelectValue placeholder="Select receiving branch" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {branchesList.map((b) => (
+                          <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </div>
             </Panel>
 
@@ -2476,11 +2541,10 @@ export function SupplierPayments() {
         return false;
       }
 
-      const currentPaid = Number(targetBill.paid_amount) || 0;
-      const newPaidAmount = currentPaid + payAmt;
-
-      await api.patch(`/purchases/bills/${targetBill.id}/`, {
-        paid_amount: String(newPaidAmount),
+      await api.post(`/purchases/bills/${targetBill.id}/record-payment/`, {
+        amount: String(payAmt),
+        payment_mode: data["Mode"] || "Bank Transfer",
+        reference_number: data["Reference"] || "",
       });
 
       try {

@@ -155,7 +155,7 @@ export function useLiveEmployees() {
             pan: e.pan || "",
             uan: e.uan || "",
             bank: e.bank_name || "",
-            account: e.account_number || "",
+            account: e.account_number_masked || "",
             basic: Number(e.basic_salary) || 0,
             hra: Number(e.hra) || 0,
             conveyance: Number(e.conveyance) || 0,

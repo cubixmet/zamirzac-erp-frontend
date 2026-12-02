@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
 import { api, communicationApi, salesApi, type BackendMessage, type CommunicationStats } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid } from "@/components/erp/DataTable";
 import { SectionHeader } from "@/components/erp/ModuleLayout";
@@ -34,6 +35,7 @@ function Preview({ channel, subject, body }: { channel: string; subject: string;
 }
 
 export function AutomationDashboard() {
+  const canEditAuto = useCan("Edit", "Automation");
   const [stats, setStats] = useState<CommunicationStats | null>(null);
   const [auts, setAuts] = useState(seedAut);
 
@@ -77,14 +79,17 @@ export function AutomationDashboard() {
             <li key={a.id} className="flex items-center gap-3 px-4 py-3 text-sm">
               <div className="min-w-0 flex-1"><p className="font-medium">{a.name}</p><p className="text-xs text-muted-foreground">When: {a.trigger} · {a.runs} runs · last {a.last}</p></div>
               <ChannelTag c={a.channel} />
-              <Switch checked={a.active} aria-label={`Toggle ${a.name}`} onCheckedChange={async (v) => {
+              <Switch checked={a.active} disabled={!canEditAuto} aria-label={`Toggle ${a.name}`} onCheckedChange={async (v) => {
+                if (!canEditAuto) return;
+                const prev = auts;
                 setAuts((x: any[]) => x.map((y: any) => (y.id === a.id ? { ...y, active: v } : y)));
                 try {
                   await communicationApi.toggleRule(a.id);
-                } catch {
-                  // Keep local state update
+                  toast.success(`${a.name} ${v ? "activated" : "paused"}`);
+                } catch (err: any) {
+                  setAuts(prev);
+                  toast.error(err?.message || "Permission denied or failed to toggle rule");
                 }
-                toast.success(`${a.name} ${v ? "activated" : "paused"}`);
               }} />
             </li>))}</ul>
         </Panel>
@@ -138,6 +143,7 @@ function ChannelLog({ channel }: { channel: Channel }) {
     loadMessages();
   }, [channel]);
 
+  const canCreateAuto = useCan("Create", "Automation");
   const t = seedTpl.find((x) => x.id === tpl) || seedTpl[0]!;
   const rows = dbRows.filter((m) => m.channel === channel);
 
@@ -163,7 +169,11 @@ function ChannelLog({ channel }: { channel: Channel }) {
 
   return (
     <>
-      <SectionHeader title={channel === "Email" ? "Email" : "WhatsApp"} description={channel === "Email" ? `Outgoing email from ${company.email}` : `WhatsApp Business messages from ${company.phone}`} actions={<Button size="sm" onClick={() => setCompose(true)}><Send className="size-4" /> New message</Button>} />
+      <SectionHeader
+        title={channel === "Email" ? "Email" : "WhatsApp"}
+        description={channel === "Email" ? `Outgoing email from ${company.email}` : `WhatsApp Business messages from ${company.phone}`}
+        actions={canCreateAuto ? <Button size="sm" onClick={() => setCompose(true)}><Send className="size-4" /> New message</Button> : null}
+      />
       <div className="grid gap-3 sm:grid-cols-4">{(["Scheduled", channel === "Email" ? "Sent" : "Delivered", "Failed", "Cancelled"] as const).map((s) => <KpiCard key={s} label={s} value={String(rows.filter((m) => m.status === s || (s === "Delivered" && m.status === "Sent")).length)} />)}</div>
       <MessageTable rows={rows} onReload={loadMessages} />
       <Dialog open={compose} onOpenChange={setCompose}>
@@ -193,6 +203,7 @@ export const EmailPage = () => <ChannelLog channel="Email" />;
 export const WhatsAppPage = () => <ChannelLog channel="WhatsApp" />;
 
 function MessageTable({ rows, onReload }: { rows: any[]; onReload?: () => void }) {
+  const canEditAuto = useCan("Edit", "Automation");
   return (
     <DataTable rows={rows} getId={(m) => m.id} entity="message" search={(m) => `${m.recipient} ${m.to} ${m.doc} ${m.type}`} date={(m) => m.iso} pageSize={10} removeLabel={null}
       filters={[{ label: "Statuses", get: (m) => m.status }, { label: "Channels", get: (m) => m.channel }, { label: "Types", get: (m) => m.type }, { label: "Triggers", get: (m) => m.trigger }]}
@@ -200,7 +211,7 @@ function MessageTable({ rows, onReload }: { rows: any[]; onReload?: () => void }
         {
           label: "Retry",
           icon: <RotateCcw className="size-4" />,
-          show: (m) => m.status === "Failed",
+          show: (m) => canEditAuto && m.status === "Failed",
           onClick: async (m) => {
             if (m.backendId) {
               try {
@@ -217,7 +228,7 @@ function MessageTable({ rows, onReload }: { rows: any[]; onReload?: () => void }
         },
         {
           label: "Cancel",
-          show: (m) => m.status === "Scheduled" || m.status === "Queued",
+          show: (m) => canEditAuto && (m.status === "Scheduled" || m.status === "Queued"),
           onClick: async (m) => {
             if (m.backendId) {
               try {
