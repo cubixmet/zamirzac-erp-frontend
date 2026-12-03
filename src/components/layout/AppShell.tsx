@@ -247,7 +247,7 @@ export function AppShell({
         {/* Desktop sidebar */}
         <aside
           className={cn(
-            "sticky top-0 hidden h-screen shrink-0 flex-col bg-sidebar transition-[width] duration-200 lg:flex",
+            "sticky top-0 hidden h-screen shrink-0 flex-col bg-sidebar transition-[width] duration-200 lg:flex print:hidden",
             collapsed ? "w-[68px]" : "w-64",
           )}
         >
@@ -271,7 +271,7 @@ export function AppShell({
 
         {/* Mobile sidebar */}
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden">
+          <div className="fixed inset-0 z-50 lg:hidden print:hidden">
             <div
               className="absolute inset-0 bg-foreground/40"
               onClick={() => setMobileOpen(false)}
@@ -293,10 +293,10 @@ export function AppShell({
           </div>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
+        <div className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0 print:pb-0">
           <header
             className={cn(
-              "sticky top-0 z-40 border-b bg-background/95 backdrop-blur",
+              "sticky top-0 z-40 border-b bg-background/95 backdrop-blur print:hidden",
               nonGstMode ? "border-amber-500/50" : "border-border",
             )}
           >
@@ -412,7 +412,7 @@ export function AppShell({
             {children}
           </main>
 
-          <footer className="border-t border-border bg-background px-4 py-3 sm:px-6">
+          <footer className="border-t border-border bg-background px-4 py-3 sm:px-6 print:hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
                 {company.name} · GSTIN {company.gstin}
@@ -421,7 +421,9 @@ export function AppShell({
           </footer>
         </div>
       </div>
-      <MobileBottomNav onMore={() => setMobileOpen(true)} />
+      <div className="print:hidden">
+        <MobileBottomNav onMore={() => setMobileOpen(true)} />
+      </div>
     </TooltipProvider>
   );
 }

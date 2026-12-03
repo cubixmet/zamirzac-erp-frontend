@@ -350,7 +350,7 @@ export function Employees() {
       <SectionHeader
         title="Employees"
         description="All registered staff members across departments and company branches."
-        actions={<ExportButtons />}
+        actions={<ExportButtons exportEndpoint="/hr/employees/export/" filenamePrefix="employees" moduleName="Employees" />}
       />
       <DataTable
         rows={rows}

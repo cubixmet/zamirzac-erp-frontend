@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { escapeHtml, inr } from "@/lib/format";
 import { activeEmps, departments, empById, months, payrollRuns, salaryHistory, slipFor, type Run, type Slip } from "@/data/hr";
 import { api } from "@/lib/api";
+import { downloadAuthedFile, downloadTabularExport } from "@/lib/download";
 import { useLiveEmployees } from "./attendance-sections";
 import { M, Person, axis, k, sum, tip } from "./common";
 import { companyConfig as company } from "@/config/company";
@@ -212,7 +213,7 @@ export function MonthlyPayroll() {
       }
     }
     setRuns((rs) => rs.map((r) => (r.month === month ? { ...r, status: next!, processed: next === "Processed" ? new Date().toISOString().slice(0, 10) : r.processed } : r)));
-    toast.success(`${month} payroll moved to ${next}${next === "Processed" ? " — bank transfer file generated" : ""}`);
+    toast.success(`${month} payroll moved to ${next}${next === "Processed" ? " — download bank transfer statement in Payroll Reports" : ""}`);
     setConfirm(false);
   };
 
@@ -223,7 +224,7 @@ export function MonthlyPayroll() {
         <Button size="sm" variant="outline" onClick={handleGeneratePayroll} disabled={calculating}>
           <RotateCcw className={`size-4 mr-1.5 ${calculating ? "animate-spin" : ""}`} /> {calculating ? "Calculating..." : "Run / Recalculate Payroll"}
         </Button>
-        <ExportButtons />
+        <ExportButtons exportEndpoint="/hr/payroll-slips/export/" filenamePrefix="monthly_payroll" moduleName="Payroll" />
         {next ? <Button size="sm" onClick={() => setConfirm(true)}><Check className="size-4" /> {next === "Review" ? "Submit for review" : next === "Approved" ? "Approve payroll" : "Process payments"}</Button> : null}
       </>} />
       <Steps steps={[...flow]} current={run.status === "Processed" ? 4 : idx} />
@@ -395,7 +396,21 @@ export function PayslipDialog({ slip, onClose }: { slip: Slip | null; onClose: (
           <p className="mt-2 text-[11px] text-muted-foreground">Computer-generated payslip — no signature required. Demo values.</p>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => printPayslip(slip, e)}><Printer className="size-4" /> Print / Save PDF</Button>
+          <Button variant="outline" onClick={() => printPayslip(slip, e)}><Printer className="size-4" /> Print</Button>
+          {(slip as Slip & { backendId?: number }).backendId ? (
+            <Button
+              variant="outline"
+              onClick={() =>
+                void downloadAuthedFile(
+                  `/hr/payroll-slips/${(slip as Slip & { backendId?: number }).backendId}/pdf/`,
+                  `${slip.id}_payslip.pdf`,
+                  `Downloading ${slip.id} PDF...`,
+                )
+              }
+            >
+              <Download className="size-4" /> Download PDF
+            </Button>
+          ) : null}
           <Button onClick={() => { toast.success(`Payslip emailed to ${e.email}`); onClose(); }}><Send className="size-4" /> Email to employee</Button>
         </DialogFooter>
       </DialogContent>
@@ -413,8 +428,9 @@ export function Payslips() {
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         if (list.length > 0) {
-          const mapped: Slip[] = list.map((s: any) => ({
+          const mapped: (Slip & { backendId?: number })[] = list.map((s: any) => ({
             id: s.code || `PS-${s.id}`,
+            backendId: s.id,
             emp: s.employee_code || (s.employee?.code ?? String(s.employee)),
             month: s.month,
             days: s.working_days || 30,
@@ -462,7 +478,16 @@ export function Payslips() {
         extraActions={[
           { label: "Preview", icon: <Eye className="size-4" />, onClick: setSlip },
           {
-            label: "Print / Save PDF",
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            show: (s) => Boolean((s as Slip & { backendId?: number }).backendId),
+            onClick: (s) => {
+              const bid = (s as Slip & { backendId?: number }).backendId;
+              if (bid) void downloadAuthedFile(`/hr/payroll-slips/${bid}/pdf/`, `${s.id}_payslip.pdf`, `Downloading ${s.id} PDF...`);
+            },
+          },
+          {
+            label: "Print",
             icon: <Printer className="size-4" />,
             onClick: (s) => {
               const e = getEmp(s.emp);
@@ -507,27 +532,109 @@ export function PayrollReports() {
   const { employees, getEmp } = useLiveEmployees();
   const [month, setMonth] = useState(() => months.at(-2) ?? months[0] ?? "October 2026");
   const slips = employees.map((e) => slipFor(e, month, months.indexOf(month)));
+  const buildRowsForReport = (reportTitle: string): { headers: string[]; rows: (string | number)[][]; totals: (string | number)[] } => {
+    const rows = slips.map((s) => {
+      const emp = getEmp(s.emp);
+      if (reportTitle.startsWith("PF")) {
+        return [emp?.id || s.emp, emp?.name || s.emp, emp?.uan || "", s.basic, s.pf, s.pf, s.pf * 2];
+      }
+      if (reportTitle.startsWith("ESI")) {
+        return [emp?.id || s.emp, emp?.name || s.emp, s.gross, s.esi, Math.round(s.gross * 0.0325), Math.round(s.esi + s.gross * 0.0325)];
+      }
+      if (reportTitle.startsWith("Professional")) {
+        return [emp?.id || s.emp, emp?.name || s.emp, emp?.dept || "General", s.gross, s.pt];
+      }
+      if (reportTitle.startsWith("TDS")) {
+        return [emp?.id || s.emp, emp?.name || s.emp, emp?.pan || "", s.gross, s.tds];
+      }
+      if (reportTitle.startsWith("Bank")) {
+        return [emp?.id || s.emp, emp?.name || s.emp, emp?.bank || "", emp?.account || "", s.net];
+      }
+      return [emp?.id || s.emp, emp?.name || s.emp, s.overtime, s.ta, s.overtime + s.ta];
+    });
+    if (reportTitle.startsWith("PF")) {
+      return {
+        headers: ["Emp ID", "Employee", "UAN", "Basic", "Employee PF", "Employer PF", "Total ECR"],
+        rows,
+        totals: ["Total", `${rows.length} employees`, "", sum(slips, (x) => x.basic), sum(slips, (x) => x.pf), sum(slips, (x) => x.pf), sum(slips, (x) => x.pf) * 2],
+      };
+    }
+    if (reportTitle.startsWith("ESI")) {
+      return {
+        headers: ["Emp ID", "Employee", "Gross", "Employee ESI (0.75%)", "Employer ESI (3.25%)", "Total ESI"],
+        rows,
+        totals: ["Total", `${rows.length} employees`, sum(slips, (x) => x.gross), sum(slips, (x) => x.esi), Math.round(sum(slips, (x) => x.gross * 0.0325)), Math.round(sum(slips, (x) => x.esi + x.gross * 0.0325))],
+      };
+    }
+    if (reportTitle.startsWith("Professional")) {
+      return {
+        headers: ["Emp ID", "Employee", "Department", "Gross", "Professional Tax"],
+        rows,
+        totals: ["Total", `${rows.length} employees`, "", sum(slips, (x) => x.gross), sum(slips, (x) => x.pt)],
+      };
+    }
+    if (reportTitle.startsWith("TDS")) {
+      return {
+        headers: ["Emp ID", "Employee", "PAN", "Gross", "TDS Deducted"],
+        rows,
+        totals: ["Total", `${rows.length} employees`, "", sum(slips, (x) => x.gross), sum(slips, (x) => x.tds)],
+      };
+    }
+    if (reportTitle.startsWith("Bank")) {
+      return {
+        headers: ["Emp ID", "Employee", "Bank", "Account (Masked)", "Net Pay"],
+        rows,
+        totals: ["Total", `${rows.length} employees`, "", "", sum(slips, (x) => x.net)],
+      };
+    }
+    return {
+      headers: ["Emp ID", "Employee", "Overtime", "Travel Allowance", "Total Variable"],
+      rows,
+      totals: ["Total", `${rows.length} employees`, sum(slips, (x) => x.overtime), sum(slips, (x) => x.ta), sum(slips, (x) => x.overtime + x.ta)],
+    };
+  };
+
   const reports: [string, string, number][] = [["PF contribution (ECR)", "Employee + employer PF for EPFO upload", sum(slips, (s) => s.pf) * 2], ["ESI contribution", "Employee 0.75% + employer 3.25%", sum(slips, (s) => s.esi) * 5.33], ["Professional tax", "Kerala PT — payable to local body", sum(slips, (s) => s.pt)], ["TDS on salary (24Q)", "Income tax deducted", sum(slips, (s) => s.tds)], ["Bank transfer statement", "Net pay by bank", sum(slips, (s) => s.net)], ["Overtime & travel", "Variable pay summary", sum(slips, (s) => s.overtime + s.ta)]];
   return (
     <>
       <SectionHeader title="Payroll reports" description="Statutory and management reports." actions={<Select value={month} onValueChange={setMonth}><SelectTrigger className="h-9 w-36"><SelectValue /></SelectTrigger><SelectContent>{months.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent></Select>} />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{reports.map(([t, d, v]) => (
         <Panel key={t}><p className="font-semibold">{t}</p><p className="text-xs text-muted-foreground">{d}</p><p className="mt-3 text-xl font-semibold tabular">{inr(Math.round(v))}</p>
-          <div className="mt-3 flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => {
-              const csv = `Report,Month,Amount\n"${t}","${month}",${Math.round(v)}\n`;
-              const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `${t.replace(/[^a-zA-Z0-9]/g, "_")}_${month}.csv`;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              URL.revokeObjectURL(url);
-              toast.success(`Exported ${t}`);
-            }}><Download className="size-4" /> CSV</Button>
-            <Button size="sm" variant="outline" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const spec = buildRowsForReport(t);
+                void downloadTabularExport({
+                  module: "Payroll",
+                  format: "xlsx",
+                  title: `${t} — ${month}`,
+                  subtitle: d,
+                  ...spec,
+                  filename: `${t.replace(/[^a-zA-Z0-9]/g, "_")}_${month}`,
+                });
+              }}
+            >
+              <Download className="size-4" /> Excel (.xlsx)
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const spec = buildRowsForReport(t);
+                void downloadTabularExport({
+                  module: "Payroll",
+                  format: "pdf",
+                  title: `${t} — ${month}`,
+                  subtitle: d,
+                  ...spec,
+                  filename: `${t.replace(/[^a-zA-Z0-9]/g, "_")}_${month}`,
+                });
+              }}
+            >
+              <Download className="size-4" /> PDF
+            </Button>
           </div>
         </Panel>))}</div>
       <Panel title={`Department summary · ${month}`} bodyClassName="p-0"><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b border-border text-xs text-muted-foreground"><tr><th className="p-3 text-left font-medium">Department</th><th className="p-3 text-right font-medium">Employees</th><th className="p-3 text-right font-medium">Gross</th><th className="p-3 text-right font-medium">Deductions</th><th className="p-3 text-right font-medium">Net</th></tr></thead>

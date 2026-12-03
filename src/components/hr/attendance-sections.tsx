@@ -299,7 +299,7 @@ export function AttendanceDashboard() {
 
   return (
     <>
-      <SectionHeader title="Attendance dashboard" description={`${todayLabel} · live biometric and mobile check-ins`} actions={<ExportButtons />} />
+      <SectionHeader title="Attendance dashboard" description={`${todayLabel} · live biometric and mobile check-ins`} actions={<ExportButtons exportEndpoint="/hr/attendance/export/" filenamePrefix="attendance_records" moduleName="Attendance" />} />
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {statuses.map((s) => (
           <KpiCard key={s} label={s} value={String(todayRecords.filter((a) => a.status === s).length)} hint="Today" />

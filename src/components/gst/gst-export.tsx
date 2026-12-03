@@ -16,6 +16,7 @@ import { companyConfig as company } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 import { cn } from "@/lib/utils";
 import { settingsApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { useLiveGstData, type GstInvoice } from "./sections";
 
 // ---------- Persistent local session stores ----------
@@ -309,21 +310,13 @@ export function GstExport() {
   };
 
   const handleDownloadCsv = () => {
-    const rows = type.src === "sales" ? sales : type.src === "purchase" ? purchases : sales;
-    const csvLines = ["Voucher,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total"];
-    rows.forEach((s) => {
-      csvLines.push(`"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`);
-    });
-    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${file.replace(/\.xlsx$/i, ".csv")}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(`${file} downloaded`);
+    const monthNum = (months.indexOf(month) >= 0 ? months.indexOf(month) + 1 : 10);
+    const mappedType = String(type.id) === "all" ? "summary" : type.id;
+    void downloadAuthedFile(
+      `/finance/gstr/export/?type=${encodeURIComponent(mappedType)}&year=${year}&month=${monthNum}&format=xlsx`,
+      file,
+      `Downloading ${file}...`,
+    );
   };
 
   return (
@@ -429,7 +422,7 @@ export function GstExport() {
   );
 }
 
-function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; sales?: GstInvoice[]; purchases?: GstInvoice[] }) {
+function HistoryTable({ limit }: { limit?: number; sales?: GstInvoice[]; purchases?: GstInvoice[] }) {
   const rows = useStore(historyStore);
   const shown = limit ? rows.slice(0, limit) : rows;
 
@@ -483,21 +476,9 @@ function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; s
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          const csvLines = ["Voucher,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total"];
-                          const sourceRows = r.report.toLowerCase().includes("purchase") ? purchases : sales;
-                          sourceRows.forEach((s) => {
-                            csvLines.push(`"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`);
-                          });
-                          const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `${r.file.replace(/\.xlsx$/i, ".csv")}`;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          URL.revokeObjectURL(url);
-                          toast.success(`${r.file} downloaded`);
+                          const repLower = r.report.toLowerCase();
+                          const gtype = repLower.includes("3b") ? "gstr3b" : repLower.includes("hsn") ? "hsn" : repLower.includes("2") || repLower.includes("purchase") ? "gstr2" : "gstr1";
+                          void downloadAuthedFile(`/finance/gstr/export/?type=${gtype}&format=xlsx`, r.file, `Downloading ${r.file}...`);
                         }}
                       >
                         <Download className="size-4" />
@@ -516,7 +497,6 @@ function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; s
 }
 
 export function GstEmailHistory() {
-  const { sales, purchases } = useLiveGstData();
   const rows = useStore(historyStore);
   const c = (s: string) => rows.filter((r) => r.status === s).length;
   return (
@@ -530,7 +510,7 @@ export function GstEmailHistory() {
           </Panel>
         ))}
       </div>
-      <HistoryTable sales={sales} purchases={purchases} />
+      <HistoryTable />
     </>
   );
 }

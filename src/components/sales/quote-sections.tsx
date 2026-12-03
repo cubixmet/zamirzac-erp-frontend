@@ -12,7 +12,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { inr } from "@/lib/format";
 import { attachments, customers, defaultTerms, products, quoteTemplates, quotations, type Line, type Quotation, type QuoteStatus } from "@/data/sales";
 import { api } from "@/lib/api";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, Timeline } from "./shared";
+import { downloadAuthedFile } from "@/lib/download";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, printDocumentSheet, Timeline } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const M = ({ children }: { children: React.ReactNode }) => <span className="text-muted-foreground">{children}</span>;
@@ -149,13 +150,21 @@ export function QuoteList() {
   const a = useQuoteActions();
   return (
     <>
-      <SectionHeader title="Quotations" description="All quotations with status, validity and conversion." actions={<><ExportButtons /><Button size="sm" asChild><Link to="/quotations/$section" params={{ section: "create" }}><Plus className="size-4" /> New quotation</Link></Button></>} />
-      <DataTable<Quotation> rows={a.rows} getId={(q) => q.id} entity="quotation" removeLabel="Delete"
+      <SectionHeader title="Quotations" description="All quotations with status, validity and conversion." actions={<><ExportButtons exportEndpoint="/sales/quotations/export/" filenamePrefix="quotations" moduleName="Quotations" /><Button size="sm" asChild><Link to="/quotations/$section" params={{ section: "create" }}><Plus className="size-4" /> New quotation</Link></Button></>} />
+      <DataTable<Quotation & { backendId?: number }> rows={a.rows} getId={(q) => q.id} entity="quotation" removeLabel="Delete"
         search={(q) => `${q.id} ${q.customer}`} searchPlaceholder="Search quotation or customer"
         filters={[{ label: "Status", get: (q) => q.status }, { label: "Owners", get: (q) => q.owner }]}
         onRowClick={(q) => a.nav({ to: "/quotations/view/$id", params: { id: q.id } })}
         extraActions={[
           { label: "Preview", icon: <Eye className="size-4" />, onClick: a.setPreview },
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (q) => {
+              const target = q.backendId || q.id;
+              void downloadAuthedFile(`/sales/quotations/${target}/pdf/`, `${q.id}.pdf`, `Downloading ${q.id} PDF...`);
+            },
+          },
           { label: "Duplicate", icon: <Copy className="size-4" />, onClick: a.duplicate },
           { label: "Send", icon: <Send className="size-4" />, onClick: (q) => { a.setOverrides((o) => ({ ...o, [q.id]: { status: "Sent" } })); toast.success(`${q.id} sent to customer`); }, show: (q) => q.status === "Draft" },
           { label: "Convert to sale", icon: <ArrowRightLeft className="size-4" />, onClick: a.convert, show: (q) => q.status === "Accepted" },
@@ -298,8 +307,35 @@ export function QuoteDetail({ id }: { id: string }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => a.setPreview(q)}><Eye className="size-4" /> Preview</Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Download className="size-4" /> Download</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              printDocumentSheet({
+                title: "QUOTATION",
+                number: q.id,
+                date: q.date,
+                partyName: q.customer,
+                lines: q.lines,
+                extraMeta: [["Valid Till", q.validTill], ["Status", q.status]],
+              })
+            }
+          >
+            <Printer className="size-4" /> Print
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void downloadAuthedFile(
+                `/sales/quotations/${q.backendId || q.id}/pdf/`,
+                `${q.id}.pdf`,
+                `Downloading ${q.id} PDF...`,
+              )
+            }
+          >
+            <Download className="size-4" /> Download PDF
+          </Button>
           <Button
             variant="outline"
             size="sm"

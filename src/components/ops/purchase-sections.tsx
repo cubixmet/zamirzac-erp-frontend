@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Check, CheckCircle2, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, ApiError, getStoredUser, purchasesApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
 import type { Attachment } from "@/data/sales";
@@ -210,7 +211,7 @@ export function Suppliers() {
 
   return (
     <>
-      <SectionHeader title="Suppliers" description="Vendors for card materials, ribbons, lanyards, fittings and packaging." actions={<ExportButtons />} />
+      <SectionHeader title="Suppliers" description="Vendors for card materials, ribbons, lanyards, fittings and packaging." actions={<ExportButtons exportEndpoint="/parties/suppliers/export/" filenamePrefix="suppliers" moduleName="Purchase" />} />
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-accent" />
@@ -316,11 +317,18 @@ export function PurchaseOrders() {
 
   return (
     <>
-      <SectionHeader title="Purchase orders" description="Orders placed with suppliers and their receipt status." actions={<><ExportButtons /><Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New purchase order</Button></>} />
+      <SectionHeader title="Purchase orders" description="Orders placed with suppliers and their receipt status." actions={<><ExportButtons exportEndpoint="/purchases/orders/export/" filenamePrefix="purchase_orders" moduleName="Purchase" /><Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New purchase order</Button></>} />
       <DataTable rows={rows} getId={(p) => p.id} entity="purchase order" search={(p) => `${p.id} ${p.supplier}`} date={(p) => p.iso}
         filters={[{ label: "Statuses", get: (p) => p.status }, { label: "Suppliers", get: (p) => p.supplier }]} removeLabel="Delete"
         onDelete={handleDeleteOrder}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (p) => {
+              void downloadAuthedFile(`/purchases/orders/${p.backendId || p.id}/pdf/`, `${p.id}.pdf`, `Downloading ${p.id} PDF...`);
+            },
+          },
           { label: "Mark as received", icon: <Check className="size-4" />, show: (p) => p.status === "Sent" || p.status === "Partially Received", onClick: async (p) => {
             try {
               await api.patch(`/purchases/orders/${p.backendId || p.id}/`, { status: "Received" });
@@ -637,7 +645,7 @@ export function PurchaseBills() {
         description="Supplier invoices move through review and confirmation before stock and accounts are updated."
         actions={
           <>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/purchases/bills/export/" filenamePrefix="purchase_bills" moduleName="Purchase" />
             <Button size="sm" variant="outline" asChild>
               <Link to="/purchase/$section" params={{ section: "ai-documents" }}>
                 <ScanLine className="size-4" /> Upload & extract
@@ -710,6 +718,13 @@ export function PurchaseBills() {
             },
           }}
           extraActions={[
+            {
+              label: "Download PDF",
+              icon: <Download className="size-4" />,
+              onClick: (b) => {
+                void downloadAuthedFile(`/purchases/bills/${b.backendId || b.id}/pdf/`, `${b.id}.pdf`, `Downloading ${b.id} PDF...`);
+              },
+            },
             {
               label: "Review & post",
               icon: <CheckCircle2 className="size-4" />,
@@ -2382,7 +2397,7 @@ export function PurchaseReturns() {
       <SectionHeader
         title="Purchase returns"
         description="Materials returned to suppliers with debit notes."
-        actions={<ExportButtons />}
+        actions={<ExportButtons exportEndpoint="/purchases/returns/export/" filenamePrefix="purchase_returns" moduleName="Purchase" />}
       />
       {error ? (
         <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-center">
@@ -2576,7 +2591,7 @@ export function SupplierPayments() {
 
   return (
     <>
-      <SectionHeader title="Supplier payments" description="Payments made against purchase bills." actions={<ExportButtons />} />
+      <SectionHeader title="Supplier payments" description="Payments made against purchase bills." actions={<ExportButtons exportEndpoint="/purchases/bills/export/" filenamePrefix="supplier_payments" moduleName="Purchase" />} />
       <div className="grid gap-3 sm:grid-cols-3">
         <KpiCard label="Paid to suppliers" value={inr(totalPaid)} hint="Verified settled payments" />
         <KpiCard label="Outstanding payable" value={inr(totalOutstanding)} tone="down" hint="Pending vendor clearance" />

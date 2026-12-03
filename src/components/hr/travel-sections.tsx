@@ -226,7 +226,7 @@ export function TravelRecords() {
         description="All field trips with real OSRM road distance, rates and payroll allowances."
         actions={
           <>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/hr/travel-claims/export/" filenamePrefix="travel_claims" moduleName="Employees" />
             <Button size="sm" asChild>
               <Link to="/travel/$section" params={{ section: "start" }}>
                 <Play className="size-4" /> Start travel
@@ -1676,7 +1676,7 @@ export function TravelAllowance() {
             <Button size="sm" variant="outline" onClick={() => setConfigOpen(true)}>
               <Settings className="size-4" /> Rates & Policy
             </Button>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/hr/travel-claims/export/" filenamePrefix="travel_claims" moduleName="Employees" />
           </div>
         }
       />
@@ -1788,7 +1788,17 @@ export function TravelReports() {
       <SectionHeader
         title="Travel reports"
         description="Distance and allowance analysis across purposes and destinations."
-        actions={<ExportButtons />}
+        actions={
+          <ExportButtons
+            moduleName="Employees"
+            filenamePrefix="travel_reports"
+            getTabularData={() => ({
+              title: "Travel Reports — Purpose & Destination Summary",
+              headers: ["Purpose", "Distance (km)", "Allowance (INR)"],
+              rows: byPurpose.map((r) => [r.p, Math.round(r.km * 10) / 10, Math.round(r.amt * 100) / 100]),
+            })}
+          />
+        }
       />
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Allowance by purpose">

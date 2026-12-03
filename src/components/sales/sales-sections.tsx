@@ -14,9 +14,10 @@ import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
 import { lineAmount, lineTax, type Invoice } from "@/data/sales";
 import { api, salesApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { companyConfig as company } from "@/config/company";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2 } from "./shared";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const tip = { borderRadius: 8, border: "1px solid var(--color-border)", fontSize: 12 };
@@ -258,7 +259,7 @@ export function SalesInvoices() {
         }
         actions={
           <>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/sales/invoices/export/" filenamePrefix="sales_invoices" moduleName="Sales" />
             {!nonGstMode ? (
               <Button
                 variant="outline"
@@ -297,6 +298,14 @@ export function SalesInvoices() {
         searchPlaceholder="Search invoice, customer or PO"
         filters={[{ label: "Status", get: (i) => i.status, options: ["Draft", "Pending", "Partial", "Paid"] }]}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (i) => {
+              const targetId = i.backendId || i.id;
+              void downloadAuthedFile(`/sales/invoices/${targetId}/pdf/`, `${i.id}.pdf`, `Downloading ${i.id} PDF...`);
+            },
+          },
           {
             label: "Email invoice",
             icon: <Send className="size-4" />,
@@ -456,7 +465,7 @@ export function SalesOrders() {
 
   return (
     <>
-      <SectionHeader title="Sales orders" description="Confirmed customer orders before invoicing." actions={<ExportButtons />} />
+      <SectionHeader title="Sales orders" description="Confirmed customer orders before invoicing." actions={<ExportButtons exportEndpoint="/sales/orders/export/" filenamePrefix="sales_orders" moduleName="Sales" />} />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Open orders" value={String(rows.filter((o) => !["Invoiced", "Cancelled", "Delivered"].includes(o.status)).length)} />
         <KpiCard label="Order value" value={inr(sum(rows, (o) => o.total))} />
@@ -714,7 +723,7 @@ export function CustomerPayments() {
 
   return (
     <>
-      <SectionHeader title="Customer payments" description="Money received against sales invoices." actions={<ExportButtons />} />
+      <SectionHeader title="Customer payments" description="Money received against sales invoices." actions={<ExportButtons exportEndpoint="/sales/payments/export/" filenamePrefix="customer_receipts" moduleName="Sales" />} />
       <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard label="Received" value={inr(sum(rows.filter((p) => p.status === "Cleared"), (p) => p.amount))} tone="up" hint="Cleared" />
         <KpiCard label="Pending clearance" value={inr(sum(rows.filter((p) => p.status === "Pending"), (p) => p.amount))} />
@@ -733,6 +742,14 @@ export function CustomerPayments() {
         search={(p) => `${p.id} ${p.customer} ${p.invoice} ${p.ref}`}
         filters={[{ label: "Modes", get: (p) => p.mode }, { label: "Status", get: (p) => p.status }]}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (p) => {
+              const targetId = p.backendId || p.id;
+              void downloadAuthedFile(`/sales/payments/${targetId}/pdf/`, `${p.id}_receipt.pdf`, `Downloading ${p.id} PDF...`);
+            },
+          },
           {
             label: "Print / Save PDF",
             icon: <Printer className="size-4" />,
@@ -858,7 +875,7 @@ export function SalesReturns() {
 
   return (
     <>
-      <SectionHeader title="Sales returns" description="Goods returned by customers against invoices." actions={<ExportButtons />} />
+      <SectionHeader title="Sales returns" description="Goods returned by customers against invoices." actions={<ExportButtons exportEndpoint="/sales/returns/export/" filenamePrefix="sales_returns" moduleName="Sales" />} />
       <DataTable<SR>
         rows={rows}
         getId={(s) => s.id}
@@ -981,12 +998,22 @@ export function CreditNotes() {
 
   return (
     <>
-      <SectionHeader title="Credit notes" description="Credits issued for approved returns and adjustments." actions={<ExportButtons />} />
+      <SectionHeader title="Credit notes" description="Credits issued for approved returns and adjustments." actions={<ExportButtons exportEndpoint="/sales/credit-notes/export/" filenamePrefix="credit_notes" moduleName="Sales" />} />
       <DataTable<CN>
         rows={rows}
         getId={(c) => c.id}
         entity="credit note"
         removeLabel="Delete"
+        extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (c) => {
+              const target = c.backendId || c.id;
+              void downloadAuthedFile(`/sales/credit-notes/${target}/pdf/`, `${c.id}.pdf`, `Downloading ${c.id} PDF...`);
+            },
+          },
+        ]}
         search={(c) => `${c.id} ${c.customer} ${c.against}`}
         filters={[{ label: "Status", get: (c) => c.status }]}
         createLabel="Issue credit note"
@@ -1185,9 +1212,38 @@ export function InvoiceDetail({ id }: { id: string }) {
           <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold sm:text-2xl">{inv.code} <StatusBadge status={inv.status} /></h1>
           <p className="text-sm text-muted-foreground">{inv.customer_name} · {inv.invoice_date}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Download className="size-4" /> Download</Button>
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              printDocumentSheet({
+                title: inv.is_non_gst ? "INVOICE" : "TAX INVOICE",
+                number: inv.code,
+                date: inv.invoice_date,
+                partyName: inv.customer_name || "Customer",
+                partyGstin: inv.customer_gstin || "",
+                lines,
+                received,
+                extraMeta: [
+                  ["Status", String(inv.status || "")],
+                  ["Due Date", String(inv.due_date || "-")],
+                  ["PO Ref", String(inv.customer_po_ref || "-")],
+                ],
+              })
+            }
+          >
+            <Printer className="size-4" /> Print
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void downloadAuthedFile(`/sales/invoices/${inv.id}/pdf/`, `${inv.code}.pdf`, `Downloading ${inv.code} PDF...`)
+            }
+          >
+            <Download className="size-4" /> Download PDF
+          </Button>
           <Button
             variant="outline"
             size="sm"

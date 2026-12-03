@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { inr } from "@/lib/format";
 import { companyConfig as company } from "@/config/company";
 import { api } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { ExportPreferencesPanel, FinanceRecipientsPanel, historyStore } from "./gst-export";
 
 export type GstLineItem = {
@@ -699,32 +700,15 @@ export function GstReports() {
     }, 400);
   };
 
-  const handleExportCsv = (id: string) => {
-    let csv = "";
-    const filename = `${id.toUpperCase()}_${period === "all" ? "Live" : period}.csv`;
-    if (id === "gstr1" || id === "summary") {
-      csv = "Invoice,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total\r\n" +
-        filteredSales.map((s) => `"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`).join("\r\n");
-    } else if (id === "gstr2") {
-      csv = "Bill,Supplier,GSTIN,Date,Taxable,CGST,SGST,IGST,Total\r\n" +
-        filteredPurchases.map((b) => `"${b.id}","${b.party}","${b.gstin}","${b.date}",${b.taxable},${b.cgst},${b.sgst},${b.igst},${b.total}`).join("\r\n");
-    } else {
-      csv = "Particulars,Taxable,CGST,SGST,IGST,Net\r\n" +
-        `"Outward taxable supplies",${sum(filteredSales, (x) => x.taxable)},${sum(filteredSales, (x) => x.cgst)},${sum(filteredSales, (x) => x.sgst)},${sum(filteredSales, (x) => x.igst)},${out}\r\n` +
-        `"Eligible Input Tax Credit",${sum(filteredPurchases, (x) => x.taxable)},${sum(filteredPurchases, (x) => x.cgst)},${sum(filteredPurchases, (x) => x.sgst)},${sum(filteredPurchases, (x) => x.igst)},${inp}\r\n` +
-        `"Net Tax Payable",0,0,0,0,${Math.max(0, out - inp)}`;
+  const handleExportCsv = (id: string, format: "xlsx" | "csv" | "pdf" = "xlsx") => {
+    let query = `type=${encodeURIComponent(id)}&format=${format}`;
+    if (period !== "all" && period.includes("-")) {
+      const [y, m] = period.split("-");
+      query += `&year=${encodeURIComponent(y || "")}&month=${encodeURIComponent(String(Number(m) || 1))}`;
     }
-
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(`${filename} exported`);
+    const ext = format;
+    const filename = `${id.toUpperCase()}_${period === "all" ? "Current" : period}.${ext}`;
+    void downloadAuthedFile(`/finance/gstr/export/?${query}`, filename, `Exporting ${id.toUpperCase()} (${ext.toUpperCase()})...`);
   };
 
   const rep = reportTypes.find((r) => r.id === preview);

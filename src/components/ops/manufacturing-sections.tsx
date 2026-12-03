@@ -754,7 +754,7 @@ export function ProductionOrders() {
 
   return (
     <>
-      <SectionHeader title="Production orders" description="Draft → Planned → In Production → Completed" actions={<><ExportButtons /><Button size="sm" onClick={() => nav({ to: "/manufacturing/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New order</Button></>} />
+      <SectionHeader title="Production orders" description="Draft → Planned → In Production → Completed" actions={<><ExportButtons exportEndpoint="/manufacturing/orders/export/" filenamePrefix="production_orders" moduleName="Manufacturing" /><Button size="sm" onClick={() => nav({ to: "/manufacturing/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New order</Button></>} />
       <div className="grid gap-3 sm:grid-cols-5">{(["Draft", "Planned", "In Production", "Completed", "Cancelled"] as const).map((s) => <KpiCard key={s} label={s} value={String(orders.filter((p) => p.status === s).length)} />)}</div>
       <DataTable rows={orders} getId={(p) => p.id} entity="production order" search={(p) => `${p.id} ${itemName(p.product)} ${p.assigned} ${p.customer}`} date={(p) => p.iso} onRowClick={setView} removeLabel={null}
         filters={[{ label: "Statuses", get: (p) => p.status }, { label: "Assigned", get: (p) => p.assigned }]}

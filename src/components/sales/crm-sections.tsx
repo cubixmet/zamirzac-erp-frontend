@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, CalendarClock, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, Download, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError, PaginatedResponse } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { cn } from "@/lib/utils";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid, FormGrid } from "@/components/erp/DataTable";
@@ -280,10 +281,10 @@ export function Customers() {
   return (
     <>
       <SectionHeader title="Customers" description="Schools, colleges, institutions, businesses, distributors and individual customers."
-        actions={<div className="flex rounded-md border border-border p-0.5">
+        actions={<><ExportButtons exportEndpoint="/parties/customers/export/" filenamePrefix="customers" moduleName="CRM" /><div className="flex rounded-md border border-border p-0.5">
           <Button size="sm" variant={view === "table" ? "default" : "ghost"} className="h-7" onClick={() => setView("table")} aria-label="Table view"><List className="size-4" /></Button>
           <Button size="sm" variant={view === "cards" ? "default" : "ghost"} className="h-7" onClick={() => setView("cards")} aria-label="Card view"><LayoutGrid className="size-4" /></Button>
-        </div>} />
+        </div></>} />
       <div className="flex flex-wrap gap-2">
         <span className="rounded-md border border-border bg-card px-2.5 py-1 text-xs">
           <span className="font-medium">{totalCount}</span> <M>Total registered</M>
@@ -886,7 +887,20 @@ export function CustomerDetail({ id }: { id: string }) {
             <p className="text-sm text-muted-foreground">{c.type} · {c.group} · customer since {c.since}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void downloadAuthedFile(
+                `/parties/customers/${encodeURIComponent(id)}/statement-pdf/`,
+                `${c.id || id}_statement.pdf`,
+                "Downloading customer statement PDF...",
+              )
+            }
+          >
+            <Download className="size-4" /> Statement PDF
+          </Button>
           <Button variant="outline" size="sm" asChild>
             <a href={`tel:${c.phone}`}><Phone className="size-4" /> Call</a>
           </Button>
