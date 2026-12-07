@@ -87,9 +87,6 @@ const MONTH_NUM_MAP: Record<string, number> = {
   Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6,
   Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12,
 };
-const MONTH_NUM_MAP: Record<string, number> = {
-  Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12, Jan: 1, Feb: 2, Mar: 3,
-};
 const sum = (r: GstInvoice[], f: (x: GstInvoice) => number) => r.reduce((a, x) => a + f(x), 0);
 const steps = ["Select period", "Select report", "Prepare data", "Preview", "Generate Excel", "Email finance team"];
 
@@ -280,9 +277,6 @@ export function GstExport() {
   const monthNum = MONTH_NUM_MAP[month] ?? 10;
   const backendReportType =
     type.id === "sales" ? "gstr1" : type.id === "purchase" ? "gstr2" : type.id;
-
-  const mappedExportType = String(type.id) === "sales" ? "gstr1" : String(type.id) === "purchase" ? "gstr2" : String(type.id) === "all" ? "summary" : String(type.id);
-  const monthNum = MONTH_NUM_MAP[month] ?? 10;
 
   const generate = (then?: () => void) => {
     setStage("generating");
@@ -477,34 +471,7 @@ function HistoryTable({ limit }: { limit?: number; sales?: GstInvoice[]; purchas
   }, [localRows.length]);
 
   const rows = [...serverRows, ...localRows];
-  const [serverLogs, setServerLogs] = useState<HistoryRow[]>([]);
-
-  useEffect(() => {
-    gstApi.getEmailHistory()
-      .then((list) => {
-        if (Array.isArray(list)) {
-          setServerLogs(
-            list.map((item) => ({
-              id: item.id,
-              file: `${item.record}.xlsx`,
-              report: item.description,
-              period: item.record,
-              fy: company.fy,
-              rows: 0,
-              size: "SMTP",
-              recipients: [],
-              status: "Sent" as const,
-              by: item.by,
-              at: item.at,
-            })),
-          );
-        }
-      })
-      .catch(() => { });
-  }, []);
-
-  const combined = [...rows, ...serverLogs.filter((s) => !rows.some((r) => r.id === s.id))];
-  const shown = limit ? combined.slice(0, limit) : combined;
+  const shown = limit ? rows.slice(0, limit) : rows;
 
   const retry = async (r: HistoryRow) => {
     try {
@@ -605,43 +572,24 @@ export function FinanceRecipientsPanel() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
 
-  const syncRecipientsToBackend = async (nextList: Recipient[], enabled = autoEmail, day = dispatchDay) => {
-    const activeEmails = nextList.filter((r) => r.isDefault).map((r) => r.email).join(", ");
-    try {
-      await settingsApi.updateSection("gst", {
-        auto_email_gstr_monthly: enabled,
-        gstr_dispatch_day: day,
-        gstr_recipient_email: activeEmails || nextList.map((r) => r.email).join(", "),
-      });
-    } catch {
-      // silent if Settings.Edit not held
-    }
-  };
-
-  const add = () => {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast.error("Enter a valid email address"); return; }
-    if (list.some((r) => r.email === email)) { toast.error("Email already in recipients list"); return; }
-    const nextList = [...list, { email, name: name || "Finance Specialist", isDefault: true }];
-    financeStore.set(nextList);
-    setEmail("");
-    setName("");
-    const activeEmails = nextList.filter((r) => r.isDefault).map((r) => r.email).join(", ");
-    void settingsApi.updateSection("gst", {
-      auto_email_gstr_monthly: autoEmail,
-      gstr_dispatch_day: dispatchDay,
-      gstr_recipient_email: activeEmails,
-    }).catch(() => {});
-    toast.success("Recipient added and synced");
-  };
-
   const syncRecipientsToServer = (nextList: Recipient[]) => {
     financeStore.set(nextList);
     const activeEmails = nextList.filter((r) => r.isDefault).map((r) => r.email).join(", ");
     void settingsApi.updateSection("gst", {
       auto_email_gstr_monthly: autoEmail,
       gstr_dispatch_day: dispatchDay,
-      gstr_recipient_email: activeEmails,
+      gstr_recipient_email: activeEmails || nextList.map((r) => r.email).join(", "),
     }).catch(() => {});
+  };
+
+  const add = () => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast.error("Enter a valid email address"); return; }
+    if (list.some((r) => r.email === email)) { toast.error("Email already in recipients list"); return; }
+    const nextList = [...list, { email, name: name || "Finance Specialist", isDefault: true }];
+    syncRecipientsToServer(nextList);
+    setEmail("");
+    setName("");
+    toast.success("Recipient added and synced");
   };
 
   const [autoEmail, setAutoEmail] = useState(false);
