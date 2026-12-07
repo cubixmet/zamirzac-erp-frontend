@@ -13,7 +13,7 @@ import { Field } from "@/components/sales/shared";
 import { currentUser } from "@/lib/user";
 import { downloadAuthedFile } from "@/lib/download";
 import { documents as seed, type Doc, type DocCategory, type DocType } from "@/data/admin";
-import { api } from "@/lib/api";
+import { api, resolveMediaUrl } from "@/lib/api";
 
 const icons: Record<DocType, typeof FileText> = { PDF: FileText, Image: FileImage, Excel: FileSpreadsheet, Word: FileType, ZIP: FileArchive };
 const cats: DocCategory[] = ["Customers", "Suppliers", "Sales", "Purchases", "Employees", "Quotations", "Products", "Other"];
@@ -51,7 +51,7 @@ export function DocumentsPage() {
           setRows(mapped);
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => setLoading(false));
   };
 
@@ -104,7 +104,8 @@ function downloadDoc(doc: DocRow) {
     return;
   }
   if (doc.fileUrl) {
-    window.open(doc.fileUrl, "_blank", "noopener,noreferrer");
+    const resolved = resolveMediaUrl(doc.fileUrl) || doc.fileUrl;
+    window.open(resolved, "_blank", "noopener,noreferrer");
     toast.success(`Opening ${doc.name}`);
     return;
   }

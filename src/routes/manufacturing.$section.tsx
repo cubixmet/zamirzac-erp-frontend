@@ -5,7 +5,7 @@ import { APP_TITLE } from "@/config/company";
 
 export const Route = createFileRoute("/manufacturing/$section")({
   loader: ({ params }) => {
-    const s = manufacturingSections.find((x) => x.slug && x.slug === params.section);
+    const s = manufacturingSections.find((x) => x.slug && (x.slug === params.section || x.aliases?.includes(params.section)));
     if (!s) throw notFound();
     return { slug: s.slug };
   },

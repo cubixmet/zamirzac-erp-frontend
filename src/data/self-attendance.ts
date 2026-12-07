@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { dayOffset } from "./finance";
 import { currentUser } from "@/lib/user";
 
-export type Office = { id: string; name: string; address: string; lat: number; lng: number; radius: number; active: boolean };
+export type Office = { id: string; name: string; address: string; city?: string; lat: number; lng: number; radius: number; active: boolean };
 export type LocStatus = "Verified" | "Not verified";
 export type SelfRecord = {
   id: string; emp: string; date: string; iso: string; checkIn: string; checkOut: string;

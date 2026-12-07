@@ -21,6 +21,13 @@ const getApiBaseUrl = (): string => {
 
 export const API_BASE_URL = getApiBaseUrl();
 
+export const resolveMediaUrl = (url?: string | null): string | null => {
+  if (!url) return null;
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  const origin = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  return `${origin}${url.startsWith("/") ? url : `/${url}`}`;
+};
+
 const TOKEN_KEY = "zs_access_token";
 const REFRESH_KEY = "zs_refresh_token";
 const USER_KEY = "zs_auth_user";
@@ -693,7 +700,36 @@ export interface ExtractedBillData {
   document_id: number | null;
   document_url: string | null;
   filename: string;
+  ocr_supported?: boolean;
+  extraction_warning?: string | null;
 }
+
+export const gstApi = {
+  sendEmail: async (payload: {
+    type?: string;
+    year?: number;
+    month?: number;
+    recipients?: string[];
+    subject?: string;
+    body?: string;
+  }): Promise<{
+    success: boolean;
+    period?: string;
+    report_type?: string;
+    recipients?: string[];
+    dispatched_to?: string[];
+    attachments?: string[];
+    message?: string;
+    error?: string;
+  }> => {
+    return api.post("/finance/gstr/send-email/", payload);
+  },
+  getEmailHistory: async (): Promise<
+    Array<{ id: string; record: string; description: string; by: string; at: string }>
+  > => {
+    return api.get("/finance/gstr/send-email/");
+  },
+};
 
 export const purchasesApi = {
   sendPurchaseOrder: async (id: number | string, email?: string): Promise<SendEmailResponse> => {

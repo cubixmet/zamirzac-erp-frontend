@@ -1,4 +1,4 @@
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Cake, CheckCircle2, Clock, Eye, Mail, Pencil, Phone, Plus, Send, Trash2, Trophy, Upload, UserPlus, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -340,6 +340,7 @@ export function Employees() {
   const [rows, setRows] = useState<Employee[]>([]);
   const [previewEmp, setPreviewEmp] = useState<Employee | null>(null);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const resendingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setRows(employees);
@@ -376,11 +377,16 @@ export function Employees() {
             label: "Resend Welcome Email",
             show: (e) => !!e.email && e.email.includes("@"),
             onClick: async (e) => {
+              if (resendingIdsRef.current.has(e.id)) return;
+              resendingIdsRef.current.add(e.id);
               try {
+                toast.loading(`Sending welcome email to ${e.email}...`, { id: `resend-emp-${e.id}` });
                 const res: any = await api.post(`/hr/employees/${e.id}/resend-welcome/`, {});
-                toast.success(res?.message || `Welcome email dispatched to ${e.email}`);
+                toast.success(res?.message || `Welcome email dispatched to ${e.email}`, { id: `resend-emp-${e.id}` });
               } catch (err: any) {
-                toast.error(err?.message || "Failed to resend welcome email");
+                toast.error(err?.message || "Failed to resend welcome email", { id: `resend-emp-${e.id}` });
+              } finally {
+                resendingIdsRef.current.delete(e.id);
               }
             },
           },

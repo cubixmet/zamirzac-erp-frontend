@@ -90,7 +90,7 @@ export function useLiveEmployees() {
     return activeEmps;
   });
 
-  useEffect(() => {
+  const fetchEmployees = () => {
     if (!canViewEmployees) {
       const user = getStoredUser();
       if (user) {
@@ -169,6 +169,10 @@ export function useLiveEmployees() {
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchEmployees();
   }, [canViewEmployees]);
 
   const getEmp = (idOrCode: string): Employee => {
@@ -181,7 +185,7 @@ export function useLiveEmployees() {
     return empById(idOrCode);
   };
 
-  return { employees, getEmp };
+  return { employees, getEmp, reload: fetchEmployees };
 }
 
 export function useLiveLeaveTypes() {

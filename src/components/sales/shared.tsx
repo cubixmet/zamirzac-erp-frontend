@@ -147,7 +147,7 @@ export function AttachmentPanel({
 export function DocumentEditor({ mode, initial, onSaved }: {
 
   mode: "invoice" | "quotation";
-  initial?: { customerId?: string; lines?: Line[]; notes?: string } | undefined;
+  initial?: { quoteId?: number | string; quoteCode?: string; customerId?: string; lines?: Line[]; notes?: string; terms?: string; docDate?: string; docDue?: string } | undefined;
   onSaved?: (() => void) | undefined;
 }) {
   const [customerList, setCustomerList] = useState<any[]>([]);
@@ -162,16 +162,17 @@ export function DocumentEditor({ mode, initial, onSaved }: {
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const defaultDue = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-  const [docDate, setDocDate] = useState(todayStr);
-  const [docDue, setDocDue] = useState(defaultDue);
+  const [docDate, setDocDate] = useState(initial?.docDate || todayStr);
+  const [docDue, setDocDue] = useState(initial?.docDue || defaultDue);
   const [poRef, setPoRef] = useState("");
   const [notesVal, setNotesVal] = useState(initial?.notes ?? "");
+  const [termsVal, setTermsVal] = useState(initial?.terms ?? defaultTerms);
 
   useEffect(() => {
     let isMounted = true;
     Promise.all([
-      api.get<any>("/parties/customers/"),
-      api.get<any>("/catalog/items/"),
+      api.get<any>("/parties/customers/?page_size=100"),
+      api.get<any>("/catalog/items/?page_size=100"),
     ])
       .then(([custRes, itemsRes]) => {
         if (!isMounted) return;
@@ -275,7 +276,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   };
   const label = mode === "invoice" ? "invoice" : "quotation";
 
-  const save = async (isDraft: boolean) => {
+  const save = async (isDraft: boolean, sendAfterSave = false) => {
     try {
       setSaving(true);
       const custObj = customerList.find((x) => String(x.id) === String(customerId));
@@ -335,20 +336,36 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           customer: custBackendId,
           quotation_date: docDate,
           valid_till: docDue,
+          terms: termsVal,
           notes: notesVal,
           status: isDraft ? "Draft" : "Sent",
           lines: linesPayload,
         };
-        const created = await api.post<any>("/sales/quotations/", payload);
-        toast.success(isDraft ? "Draft quotation saved" : `Quotation ${created.code || "QT"} saved to database!`);
+        const saved = initial?.quoteId
+          ? await api.patch<any>(`/sales/quotations/${initial.quoteId}/`, payload)
+          : await api.post<any>("/sales/quotations/", payload);
+        if (sendAfterSave && saved?.id) {
+          try {
+            await api.post<any>(`/sales/quotations/${saved.id}/send-email/`, {});
+            toast.success(`Quotation ${saved.code || "QT"} saved and emailed to customer!`);
+          } catch (mailErr: any) {
+            toast.warning(mailErr?.message || `Quotation ${saved.code || "QT"} saved, but email could not be sent.`);
+          }
+        } else {
+          toast.success(
+            isDraft
+              ? "Draft quotation saved"
+              : `Quotation ${saved.code || "QT"} ${initial?.quoteId ? "updated" : "saved to database"}!`,
+          );
+        }
         onSaved?.();
       }
     } catch (err: any) {
       const errorMsg =
         err?.fieldErrors
           ? Object.entries(err.fieldErrors)
-              .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
-              .join("; ")
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join("; ")
           : err?.message || "Failed to save document";
       toast.error(errorMsg);
     } finally {
@@ -395,7 +412,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         </Panel>
         <Panel title={mode === "invoice" ? "Invoice details" : "Quotation details"}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={mode === "invoice" ? "Invoice no." : "Quotation no."}><Input className="h-9 text-muted-foreground bg-muted" readOnly value="Auto-generated" /></Field>
+            <Field label={mode === "invoice" ? "Invoice no." : "Quotation no."}><Input className="h-9 text-muted-foreground bg-muted" readOnly value={initial?.quoteCode || "Auto-generated"} /></Field>
             <Field label="Date" required><Input className="h-9" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} /></Field>
             <Field label={mode === "invoice" ? "Due date" : "Valid till"}><Input className="h-9" type="date" value={docDue} onChange={(e) => setDocDue(e.target.value)} /></Field>
             <Field label={mode === "invoice" ? "Customer PO" : "Salesperson"}><Input className="h-9" value={poRef} onChange={(e) => setPoRef(e.target.value)} placeholder={mode === "invoice" ? "PO reference" : currentUser.name} /></Field>
@@ -463,13 +480,21 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             <Panel title="Notes & terms">
               <div className="grid gap-3 md:grid-cols-2">
                 <Field label="Notes to customer"><Textarea rows={5} value={notesVal} onChange={(e) => setNotesVal(e.target.value)} placeholder="e.g. Includes one free design revision" /></Field>
-                <Field label="Terms & conditions"><Textarea rows={5} defaultValue={defaultTerms} /></Field>
+                <Field label="Terms & conditions"><Textarea rows={5} value={termsVal} onChange={(e) => setTermsVal(e.target.value)} /></Field>
               </div>
             </Panel>
           ) : (
             <Panel title="Notes"><Textarea rows={3} value={notesVal} onChange={(e) => setNotesVal(e.target.value)} placeholder="Thank you for your business." /></Panel>
           )}
-          <AttachmentPanel items={[]} compact />
+          {initial?.quoteId ? (
+            <Panel title="Attachments">
+              <p className="text-xs text-muted-foreground">Manage files attached to {initial.quoteCode || "this quotation"} from the quotation detail page after saving.</p>
+            </Panel>
+          ) : (
+            <Panel title="Attachments">
+              <p className="text-xs text-muted-foreground">Save this {label} first, then attach supporting documents on its detail page.</p>
+            </Panel>
+          )}
         </div>
         <Panel title="Summary">
           <dl className="space-y-2 text-sm">
@@ -518,14 +543,14 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                   title: `${mode === "invoice" ? "Invoice" : "Quotation"} Draft — ${c?.name || "Customer"}`,
                   subtitle: `Date: ${docDate} · Grand Total: ${inr2(t.grand)}`,
                   headers: ["Item", "Qty", "Rate", "Disc %", "Tax %", "Line Total"],
-                  rows: lines.map((l) => [l.name || l.description || "Item", l.qty, l.rate, l.discount, l.tax, Math.round((lineAmount(l) + t.tax * 0) * 100) / 100]),
+                  rows: lines.map((l) => [l.name || l.description || "Item", l.qty, l.rate, l.discount, l.tax, Math.round(lineAmount(l) * (1 + l.tax / 100) * 100) / 100]),
                   filename: `${mode}_draft_${docDate}`,
                 })
               }
             >
               <Download className="size-4" /> Download
             </Button>
-            <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false)}><Send className="size-4" /> {saving ? "Sending..." : "Save & Email"}</Button>
+            <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false, true)}><Send className="size-4" /> {saving ? "Sending..." : "Save & Email"}</Button>
           </div>
         </Panel>
       </div>
@@ -533,7 +558,15 @@ export function DocumentEditor({ mode, initial, onSaved }: {
       <Dialog open={preview} onOpenChange={setPreview}>
         <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle className="capitalize">{label} preview</DialogTitle><DialogDescription>How the customer will see this document</DialogDescription></DialogHeader>
-          <DocumentSheet title={mode === "invoice" ? "TAX INVOICE" : "QUOTATION"} number={mode === "invoice" ? "INV-NEW" : "QT-NEW"} date={docDate} customerId={String(customerId)} lines={lines} received={mode === "invoice" ? received : undefined} />
+          <DocumentSheet
+            title={mode === "invoice" ? "TAX INVOICE" : "QUOTATION"}
+            number={initial?.quoteCode || (mode === "invoice" ? "INV-NEW" : "QT-NEW")}
+            date={docDate}
+            customerId={String(customerId)}
+            {...(c ? { customerInfo: { name: c.name, address: c.address, gstin: c.gstin } } : {})}
+            lines={lines}
+            received={mode === "invoice" ? received : undefined}
+          />
         </DialogContent>
       </Dialog>
     </div>
@@ -598,8 +631,8 @@ export function printDocumentSheet(opts: {
   openPrintHtml(`${opts.title} — ${opts.number}`, body, `${opts.number} · ${opts.date}`);
 }
 
-export function DocumentSheet({ title, number, date, customerId, lines, received, extra }: { title: string; number: string; date: string; customerId: string; lines: Line[]; received?: number | undefined; extra?: ReactNode }) {
-  const c = customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered" };
+export function DocumentSheet({ title, number, date, customerId, customerInfo, lines, received, extra }: { title: string; number: string; date: string; customerId: string; customerInfo?: { name: string; address?: string; gstin?: string | null }; lines: Line[]; received?: number | undefined; extra?: ReactNode }) {
+  const c = customerInfo ?? customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered" };
   const t = totals(lines, received ?? 0);
   return (
     <div className="rounded-md border border-border bg-card p-5 text-sm">

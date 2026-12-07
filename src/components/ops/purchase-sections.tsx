@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, ApiError, getStoredUser, purchasesApi } from "@/lib/api";
+import { api, ApiError, getStoredUser, purchasesApi, resolveMediaUrl } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
@@ -402,6 +402,7 @@ export function NewPurchaseOrder() {
         id: String(s.id),
         code: s.code || `SUP-${s.id}`,
         name: s.name,
+        email: s.email || "",
         city: s.city || "—",
         gstin: s.gstin || "—",
         terms: s.payment_terms || "30 days",
@@ -495,10 +496,13 @@ export function NewPurchaseOrder() {
       const created = await api.post<any>("/purchases/orders/", payload);
       if (statusStr === "Sent" && created?.id) {
         try {
-          const emailRes = await purchasesApi.sendPurchaseOrder(created.id, sup?.email);
+          const emailRes = await purchasesApi.sendPurchaseOrder(created.id, sup?.email || undefined);
           toast.success(emailRes?.message || `Purchase order ${created.code || "PO"} sent to supplier via email`, { id: "po-save" });
         } catch (emailErr: any) {
-          toast.success(`Purchase order ${created.code || "PO"} saved & marked as sent`, { id: "po-save" });
+          toast.warning(
+            `Purchase order ${created.code || "PO"} saved, but email was not sent: ${emailErr?.message || "Check supplier email address"}`,
+            { id: "po-save" },
+          );
         }
       } else {
         toast.success(`Purchase order ${created?.code || "PO"} saved as draft`, { id: "po-save" });
@@ -1198,6 +1202,7 @@ export function AiDocuments() {
   const [reject, setReject] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [documentId, setDocumentId] = useState<number | null>(null);
+  const [extractionWarning, setExtractionWarning] = useState<string | null>(null);
   const [postedResult, setPostedResult] = useState<{ code: string; stage: string; glEntry?: string | undefined } | null>(null);
   const ref = useRef<HTMLInputElement>(null);
 
@@ -1295,98 +1300,50 @@ export function AiDocuments() {
 
   const processExtraction = async (f?: File) => {
     setPhase("uploading");
+    setExtractionWarning(null);
     setProgress(15);
     const progTimer = setInterval(() => {
       setProgress((p) => (p < 85 ? p + 14 : p));
     }, 140);
 
     try {
-      let res: any;
-      try {
-        const formData = new FormData();
-        if (f) {
-          formData.append("file", f);
-        }
-        res = await purchasesApi.extractBill(formData);
-      } catch (apiErr: any) {
-        if (!f) {
-          res = {
-            success: true,
-            supplier: {
-              id: suppliersList[0]?.id || 1,
-              name: suppliersList[0]?.name || "Apex Materials Pvt Ltd",
-              gstin: suppliersList[0]?.gstin || "32AAECM1234F1Z5",
-              confidence: 96,
-            },
-            invoice_number: {
-              value: `INV/2026/${Math.floor(1000 + Math.random() * 9000)}`,
-              confidence: 95,
-            },
-            bill_date: {
-              value: new Date().toISOString().split("T")[0],
-              confidence: 94,
-            },
-            due_date: {
-              value: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
-              confidence: 91,
-            },
-            place_of_supply: {
-              value: "Kerala (32)",
-              confidence: 92,
-            },
-            lines: (catalogItems.length > 0 ? catalogItems : [
-              { id: 1, code: "RM-PVC-A4", name: "PVC Substrate A4 Sheet", purchase: 1850, tax: 18 },
-              { id: 2, code: "RM-RIB-YMC", name: "YMCKO Color Ribbon 300 Prints", purchase: 3450, tax: 18 },
-              { id: 3, code: "CN-CLN-KIT", name: "Cleaning Card Kit", purchase: 1450, tax: 18 },
-            ]).slice(0, 3).map((item: any) => ({
-              item_id: item.id,
-              item_code: item.code,
-              item_name: item.name,
-              quantity: 10,
-              unit_price: item.purchase || 1200,
-              discount_percentage: 0,
-              tax_rate: item.tax || 18,
-              confidence: 94,
-            })),
-          };
-        } else {
-          throw apiErr;
-        }
+      const formData = new FormData();
+      if (f) {
+        formData.append("file", f);
       }
+      const res = await purchasesApi.extractBill(formData);
 
       clearInterval(progTimer);
       setProgress(100);
+      setExtractionWarning(res.extraction_warning || null);
 
-      // Populate extracted supplier
       if (res.supplier?.id) {
         setSupplierId(String(res.supplier.id));
         setSupplierName(res.supplier.name);
         setSupplierGstin(res.supplier.gstin);
-      } else if (suppliersList.length > 0) {
-        setSupplierId(String(suppliersList[0].id));
-        setSupplierName(suppliersList[0].name);
-        setSupplierGstin(suppliersList[0].gstin);
       } else {
-        setSupplierName(res.supplier?.name || "General Supplier");
-        setSupplierGstin(res.supplier?.gstin || "32AAAAA0000A1Z5");
+        setSupplierId("");
+        setSupplierName(res.supplier?.name || "");
+        setSupplierGstin(res.supplier?.gstin || "");
+        setEditing(true);
       }
-      setSupplierConf(res.supplier?.confidence || 90);
+      setSupplierConf(res.supplier?.confidence ?? 0);
 
       setInvoiceNumber(res.invoice_number?.value || "");
-      setInvConf(res.invoice_number?.confidence || 95);
+      setInvConf(res.invoice_number?.confidence ?? 0);
 
-      setBillDate(res.bill_date?.value || new Date().toISOString().split("T")[0]);
-      setDateConf(res.bill_date?.confidence || 94);
+      setBillDate(res.bill_date?.value || new Date().toISOString().slice(0, 10));
+      setDateConf(res.bill_date?.confidence ?? 0);
 
       setDueDate(res.due_date?.value || "");
-      setDueConf(res.due_date?.confidence || 90);
+      setDueConf(res.due_date?.confidence ?? 0);
 
       setPlaceOfSupply(res.place_of_supply?.value || "Kerala (32)");
-      setPosConf(res.place_of_supply?.confidence || 91);
+      setPosConf(res.place_of_supply?.confidence ?? 0);
 
       setDocumentId(res.document_id);
       if (res.document_url && !previewUrl) {
-        setPreviewUrl(res.document_url);
+        setPreviewUrl(resolveMediaUrl(res.document_url));
       }
 
       if (res.lines && res.lines.length > 0) {
@@ -1402,32 +1359,9 @@ export function AiDocuments() {
             conf: l.confidence || 90,
           }))
         );
-      } else if (catalogItems.length > 0) {
-        setLines([
-          {
-            itemId: catalogItems[0].id,
-            code: catalogItems[0].code,
-            name: catalogItems[0].name,
-            qty: 10,
-            rate: catalogItems[0].purchase || 1200,
-            discount: 0,
-            tax: catalogItems[0].tax || 18,
-            conf: 92,
-          },
-        ]);
       } else {
-        setLines([
-          {
-            itemId: null,
-            code: "RM-GEN",
-            name: "Standard Procurement Consumable",
-            qty: 10,
-            rate: 1450,
-            discount: 0,
-            tax: 18,
-            conf: 88,
-          },
-        ]);
+        setLines([]);
+        setEditing(true);
       }
 
       setTimeout(() => {
@@ -1748,11 +1682,26 @@ export function AiDocuments() {
             description={`${file?.name || "Invoice document"} · ${file?.size || "PDF"}`}
             className="xl:col-span-2"
             actions={
-              previewUrl ? (
+              documentId ? (
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => window.open(previewUrl, "_blank")}
+                  onClick={() =>
+                    void downloadAuthedFile(
+                      `/documents/${documentId}/download/`,
+                      file?.name || "supplier_bill",
+                      "Downloading uploaded bill...",
+                    )
+                  }
+                  title="Download uploaded document"
+                >
+                  <ExternalLink className="size-4" />
+                </Button>
+              ) : previewUrl ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => window.open(resolveMediaUrl(previewUrl) || previewUrl, "_blank", "noopener,noreferrer")}
                   title="Open document in new tab"
                 >
                   <ExternalLink className="size-4" />
@@ -1814,6 +1763,12 @@ export function AiDocuments() {
 
           {/* Right Column: Extracted Metadata & Line Items */}
           <div className="space-y-4 xl:col-span-3">
+            {extractionWarning && phase === "review" && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <p>{extractionWarning}</p>
+              </div>
+            )}
             {lowCount > 0 && phase === "review" && (
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -2483,11 +2438,14 @@ export function SupplierPayments() {
   const [bills, setBills] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [voidTarget, setVoidTarget] = useState<{ backendId: number; bill: string; supplier: string; amount: number } | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voiding, setVoiding] = useState(false);
 
   const fetchPaymentsData = () => {
     setLoading(true);
     setError(null);
-    api.get<any>("/purchases/bills/")
+    api.get<any>("/purchases/bills/?page_size=100")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         setBills(list);
@@ -2641,6 +2599,14 @@ export function SupplierPayments() {
                 }
               },
             },
+            {
+              label: "Void payment",
+              icon: <RotateCcw className="size-4" />,
+              onClick: (p) => {
+                setVoidReason("");
+                setVoidTarget({ backendId: p.backendId, bill: p.bill, supplier: p.supplier, amount: p.amount });
+              },
+            },
           ]}
           columns={[
             { key: "id", header: "Payment", sort: (p) => p.id, render: (p) => <span className="font-medium">{p.id}</span> },
@@ -2703,6 +2669,50 @@ export function SupplierPayments() {
           onSave={handleRecordPayment}
         />
       )}
+      <AlertDialog open={!!voidTarget} onOpenChange={(o) => { if (!o && !voiding) setVoidTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Void supplier payment for {voidTarget?.bill}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This creates a reversing journal entry in the General Ledger and restores the unpaid balance on {voidTarget?.bill} ({voidTarget?.supplier}).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground/80">Reason for voiding</label>
+            <Input
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="e.g. Wrong amount entered or payment bounced"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={voiding}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={voiding}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!voidTarget) return;
+                setVoiding(true);
+                try {
+                  const res = await api.post<any>(`/purchases/bills/${voidTarget.backendId}/void-payment/`, {
+                    reason: voidReason.trim() || "Supplier payment voided",
+                  });
+                  toast.success(`Payment voided via reversal ${res?.reversal_entry || "journal entry"}`);
+                  setVoidTarget(null);
+                  fetchPaymentsData();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to void supplier payment");
+                } finally {
+                  setVoiding(false);
+                }
+              }}
+            >
+              {voiding ? "Voiding..." : "Confirm void payment"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

@@ -97,6 +97,8 @@ export function DataTable<T>({
   const [viewing, setViewing] = useState<T | null>(null);
   const [editing, setEditing] = useState<T | null | "new">(null);
   const [removing, setRemoving] = useState<T | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const isFirstMount = useRef(true);
   useEffect(() => {
@@ -149,25 +151,25 @@ export function DataTable<T>({
   const hasActions = !!(detail || form || removeLabel || extraActions.length);
   const actionsFor = (r: T) => (
     <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="size-8" aria-label="Row actions"><MoreHorizontal className="size-4" /></Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {detail ? <DropdownMenuItem onClick={() => setViewing(r)}><Eye className="size-4" /> View details</DropdownMenuItem> : null}
-                          {form && canEdit ? <DropdownMenuItem onClick={() => setEditing(r)}><Pencil className="size-4" /> Edit</DropdownMenuItem> : null}
-                          {extraActions.filter((a) => !a.show || a.show(r)).map((a) => (
-                            <DropdownMenuItem key={a.label} onClick={() => a.onClick(r)}>{a.icon}{a.label}</DropdownMenuItem>
-                          ))}
-                          {removeLabel && canDelete ? (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setRemoving(r)}>
-                                <Trash2 className="size-4" /> {removeLabel}
-                              </DropdownMenuItem>
-                            </>
-                          ) : null}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="size-8" aria-label="Row actions"><MoreHorizontal className="size-4" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {detail ? <DropdownMenuItem onClick={() => setViewing(r)}><Eye className="size-4" /> View details</DropdownMenuItem> : null}
+        {form && canEdit ? <DropdownMenuItem onClick={() => setEditing(r)}><Pencil className="size-4" /> Edit</DropdownMenuItem> : null}
+        {extraActions.filter((a) => !a.show || a.show(r)).map((a) => (
+          <DropdownMenuItem key={a.label} onClick={() => a.onClick(r)}>{a.icon}{a.label}</DropdownMenuItem>
+        ))}
+        {removeLabel && canDelete ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setRemoving(r)}>
+              <Trash2 className="size-4" /> {removeLabel}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
   const align = (a?: string) => (a === "right" ? "text-right" : a === "center" ? "text-center" : "text-left");
 
@@ -252,7 +254,7 @@ export function DataTable<T>({
         {toolbar}
         {createLabel && form ? (
           canCreate ? <Button size="sm" onClick={() => setEditing("new")}><Plus className="size-4" /> {createLabel}</Button>
-          : <Button size="sm" variant="outline" disabled title="Your role does not have Create permission"><Lock className="size-4" /> {createLabel}</Button>
+            : <Button size="sm" variant="outline" disabled title="Your role does not have Create permission"><Lock className="size-4" /> {createLabel}</Button>
         ) : null}
       </div>
 
@@ -289,69 +291,69 @@ export function DataTable<T>({
         </div>
       ) : (
         <>
-        <ul className="divide-y divide-border md:hidden">
-          {visible.map((r) => (
-            <li key={getId(r)} className={cn("flex gap-3 p-4", onRowClick && "cursor-pointer")} onClick={onRowClick ? (e) => { if (!(e.target as HTMLElement).closest("button,a,[role=menuitem]")) onRowClick(r); } : undefined}>
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="text-sm font-medium">{columns[0]?.render(r)}</div>
-                <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                  {columns.slice(1).map((c) => (
-                    <div key={c.key} className="min-w-0">
-                      <dt className="text-muted-foreground">{c.header}</dt>
-                      <dd className="truncate text-foreground">{c.render(r)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-              {hasActions ? <div className="shrink-0">{actionsFor(r)}</div> : null}
-            </li>
-          ))}
-        </ul>
-        <div className="hidden overflow-x-auto md:block">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {columns.map((c) => {
-                  const isSortable = isServerSide ? Boolean(serverSide.onSortChange) : Boolean(c.sort);
-                  return (
-                    <TableHead key={c.key} className={cn(align(c.align), "whitespace-nowrap", c.className)}>
-                      {isSortable ? (
-                        <button
-                          className={cn("inline-flex items-center gap-1 hover:text-foreground", c.align === "right" && "flex-row-reverse")}
-                          onClick={() => {
-                            const nextSort = sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 as const } : null) : { key: c.key, dir: 1 as const };
-                            setSort(nextSort);
-                            if (isServerSide) {
-                              serverSide.onSortChange?.(nextSort);
-                              serverSide.onPageChange(0);
-                            }
-                          }}
-                        >
-                          {c.header}
-                          {sort?.key === c.key ? (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}
-                        </button>
-                      ) : c.header}
-                    </TableHead>
-                  );
-                })}
-                {hasActions ? <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead> : null}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.map((r) => (
-                <TableRow key={getId(r)} className={onRowClick ? "cursor-pointer" : undefined} onClick={onRowClick ? (e) => { if (!(e.target as HTMLElement).closest("button,a,[role=menuitem]")) onRowClick(r); } : undefined}>
-                  {columns.map((c) => (
-                    <TableCell key={c.key} className={cn(align(c.align), c.align === "right" && "tabular", "whitespace-nowrap", c.className)}>
-                      {c.render(r)}
-                    </TableCell>
-                  ))}
-                  {hasActions ? <TableCell>{actionsFor(r)}</TableCell> : null}
+          <ul className="divide-y divide-border md:hidden">
+            {visible.map((r) => (
+              <li key={getId(r)} className={cn("flex gap-3 p-4", onRowClick && "cursor-pointer")} onClick={onRowClick ? (e) => { if (!(e.target as HTMLElement).closest("button,a,[role=menuitem]")) onRowClick(r); } : undefined}>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="text-sm font-medium">{columns[0]?.render(r)}</div>
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                    {columns.slice(1).map((c) => (
+                      <div key={c.key} className="min-w-0">
+                        <dt className="text-muted-foreground">{c.header}</dt>
+                        <dd className="truncate text-foreground">{c.render(r)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+                {hasActions ? <div className="shrink-0">{actionsFor(r)}</div> : null}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {columns.map((c) => {
+                    const isSortable = isServerSide ? Boolean(serverSide.onSortChange) : Boolean(c.sort);
+                    return (
+                      <TableHead key={c.key} className={cn(align(c.align), "whitespace-nowrap", c.className)}>
+                        {isSortable ? (
+                          <button
+                            className={cn("inline-flex items-center gap-1 hover:text-foreground", c.align === "right" && "flex-row-reverse")}
+                            onClick={() => {
+                              const nextSort = sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 as const } : null) : { key: c.key, dir: 1 as const };
+                              setSort(nextSort);
+                              if (isServerSide) {
+                                serverSide.onSortChange?.(nextSort);
+                                serverSide.onPageChange(0);
+                              }
+                            }}
+                          >
+                            {c.header}
+                            {sort?.key === c.key ? (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}
+                          </button>
+                        ) : c.header}
+                      </TableHead>
+                    );
+                  })}
+                  {hasActions ? <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead> : null}
                 </TableRow>
-              ))}
-            </TableBody>
-            {footer ? footer(filtered) : null}
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {visible.map((r) => (
+                  <TableRow key={getId(r)} className={onRowClick ? "cursor-pointer" : undefined} onClick={onRowClick ? (e) => { if (!(e.target as HTMLElement).closest("button,a,[role=menuitem]")) onRowClick(r); } : undefined}>
+                    {columns.map((c) => (
+                      <TableCell key={c.key} className={cn(align(c.align), c.align === "right" && "tabular", "whitespace-nowrap", c.className)}>
+                        {c.render(r)}
+                      </TableCell>
+                    ))}
+                    {hasActions ? <TableCell>{actionsFor(r)}</TableCell> : null}
+                  </TableRow>
+                ))}
+              </TableBody>
+              {footer ? footer(filtered) : null}
+            </Table>
+          </div>
         </>
       )}
 
@@ -445,6 +447,7 @@ export function DataTable<T>({
             className="grid gap-4 min-w-0"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (savingRef.current) return;
               const f = e.currentTarget;
               const invalid = f.querySelector<HTMLInputElement>(":invalid");
               if (invalid) {
@@ -457,12 +460,17 @@ export function DataTable<T>({
               const data: Record<string, any> = {};
               fd.forEach((val, key) => { data[key] = val; });
               if (onSave) {
+                savingRef.current = true;
+                setSaving(true);
                 try {
                   const res = await onSave(data, editing === "new" ? null : editing);
                   if (res === false) return;
                 } catch (err: any) {
                   toast.error(err?.message || "Failed to save record");
                   return;
+                } finally {
+                  savingRef.current = false;
+                  setSaving(false);
                 }
               } else {
                 toast.success(editing === "new" ? `New ${entity} created` : `${entity} updated`);
@@ -472,8 +480,8 @@ export function DataTable<T>({
           >
             {editing !== null && form ? form(editing === "new" ? null : editing) : null}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
-              <Button type="submit">{editing === "new" ? "Create" : "Save changes"}</Button>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? "Saving..." : editing === "new" ? "Create" : "Save changes"}</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -532,7 +540,7 @@ export function DetailGrid({ items }: { items: [string, ReactNode][] }) {
 }
 
 /** Declarative form fields. The first field is required unless `required: false`; set `required` on others as needed. */
-export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; required?: boolean; readOnly?: boolean; disabled?: boolean }[] }) {
+export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; required?: boolean; readOnly?: boolean; disabled?: boolean; min?: number; step?: string | number }[] }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {fields.map((f, i) => {
@@ -549,7 +557,18 @@ export function FormGrid({ fields }: { fields: { label: string; value?: string |
                 <SelectContent>{f.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
               </Select>
             ) : (
-              <Input name={f.label} type={f.type ?? "text"} defaultValue={f.value} required={req} aria-required={req} readOnly={f.readOnly} disabled={f.disabled} className="h-9" />
+              <Input
+                name={f.label}
+                type={f.type ?? "text"}
+                step={f.type === "number" ? (f.step ?? "any") : undefined}
+                min={f.type === "number" && f.min !== undefined ? f.min : undefined}
+                defaultValue={f.value}
+                required={req}
+                aria-required={req}
+                readOnly={f.readOnly}
+                disabled={f.disabled}
+                className="h-9"
+              />
             )}
           </label>
         );

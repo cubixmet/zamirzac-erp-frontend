@@ -163,9 +163,9 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
 
   const fetchItems = () => {
     Promise.all([
-      api.get<any>("/catalog/items/"),
-      api.get<any>("/catalog/categories/"),
-      api.get<any>("/catalog/uoms/"),
+      api.get<any>("/catalog/items/?page_size=100"),
+      api.get<any>("/catalog/categories/?page_size=100"),
+      api.get<any>("/catalog/uoms/?page_size=100"),
     ])
       .then(([itemRes, catRes, uomRes]) => {
         const itemList = Array.isArray(itemRes) ? itemRes : (itemRes?.results ?? []);
@@ -1273,11 +1273,12 @@ function FilteredList({
 
   const loadItems = () => {
     setLoading(true);
-    api.get<any>("/catalog/items/")
+    api.get<any>("/catalog/items/?page_size=100")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         if (list.length > 0) {
-          const mapped: Item[] = list.map((i: any) => ({
+          const mapped: (Item & { backendId?: number })[] = list.map((i: any) => ({
+            backendId: i.id,
             code: i.code,
             name: i.name,
             type: (i.item_type || "Raw Material") as Item["type"],
@@ -1336,11 +1337,15 @@ function FilteredList({
     }
   };
 
-  const handlePlanProduction = async (item: Item) => {
+  const handlePlanProduction = async (item: Item & { backendId?: number }) => {
     const planned = Math.max(1, (item.min || 0) - item.stock || 100);
+    if (!item.backendId) {
+      toast.error(`Cannot plan production: database ID missing for ${item.code}`);
+      return;
+    }
     try {
       await api.post("/manufacturing/orders/", {
-        product: item.code,
+        product: item.backendId,
         planned_quantity: planned,
         status: "Planned",
         order_date: new Date().toISOString().slice(0, 10),

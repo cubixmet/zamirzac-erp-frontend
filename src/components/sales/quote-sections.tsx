@@ -1,123 +1,420 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRightLeft, Copy, Download, Eye, FileStack, Plus, Printer, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRightLeft,
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FileStack,
+  Pencil,
+  Plus,
+  Printer,
+  Send,
+  ShoppingCart,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
 import { DataTable, DetailGrid } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { inr } from "@/lib/format";
-import { attachments, customers, defaultTerms, products, quoteTemplates, quotations, type Line, type Quotation, type QuoteStatus } from "@/data/sales";
+import { defaultTerms, type Attachment, type Line, type Quotation, type QuoteStatus } from "@/data/sales";
 import { api } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, printDocumentSheet, Timeline } from "./shared";
+import { currentUser } from "@/lib/user";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, printDocumentSheet, Timeline } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const M = ({ children }: { children: React.ReactNode }) => <span className="text-muted-foreground">{children}</span>;
 const statusTone: Record<QuoteStatus, string> = { Draft: "Draft", Sent: "info", Accepted: "Active", Rejected: "Failed", Expired: "Void", Converted: "Completed" };
+
 export function QuoteBadge({ s }: { s: QuoteStatus }) {
   return <StatusBadge status={statusTone[s]} label={s} />;
 }
 
-function useQuoteActions() {
-  const nav = useNavigate();
-  const [overrides, setOverrides] = useState<Record<string, Partial<Quotation>>>({});
-  const [extra, setExtra] = useState<Quotation[]>([]);
-  const [converting, setConverting] = useState<Quotation | null>(null);
-  const [preview, setPreview] = useState<Quotation | null>(null);
-  const [apiQuotes, setApiQuotes] = useState<Quotation[]>([]);
+interface LiveLine extends Line {
+  itemId?: number;
+}
 
-  useEffect(() => {
-    api.get<any>("/sales/quotations/")
-      .then((res) => {
-        const list = Array.isArray(res) ? res : (res?.results ?? []);
-        if (list.length > 0) {
-          const mapped: Quotation[] = list.map((q: any) => ({
-            id: q.code || `QT-${q.id}`,
-            date: q.quotation_date,
-            iso: q.quotation_date,
-            validTill: q.valid_till || q.quotation_date,
-            customerId: `CUST-${q.customer}`,
-            customer: q.customer_name || `Customer #${q.customer}`,
-            lines: (q.lines || []).map((l: any) => ({
-              code: l.item_code || "",
-              name: l.item_name || l.description || "Item",
-              description: l.description || "",
-              qty: Number(l.quantity) || 1,
-              unit: "Nos",
-              rate: Number(l.unit_price) || 0,
-              defaultRate: Number(l.unit_price) || 0,
-              discount: Number(l.discount_percentage) || 0,
-              tax: Number(l.tax_rate) || 18,
-            })),
-            total: Number(q.total_amount) || 0,
-            status: q.status as QuoteStatus,
-            owner: "Admin",
-            notes: q.notes || "",
-            terms: q.terms || defaultTerms,
-            attachments: 0,
-            convertedTo: q.converted_to,
-          }));
-          setApiQuotes(mapped);
-        }
-      })
-      .catch(() => {});
+export interface LiveQuotation extends Quotation {
+  backendId?: number;
+  customerBackendId?: number;
+  customerGstin?: string | null;
+  customerAddress?: string;
+  customerEmail?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  lines: LiveLine[];
+}
+
+interface LiveTemplateLine {
+  id?: number;
+  item: number;
+  item_code?: string;
+  item_name?: string;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  discount_percentage: number;
+  tax_rate: number;
+}
+
+interface LiveTemplate {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  default_terms: string;
+  usage_count: number;
+  is_active: boolean;
+  lines: LiveTemplateLine[];
+}
+
+interface CatalogItemOption {
+  id: number;
+  code: string;
+  name: string;
+  unit: string;
+  price: number;
+  tax: number;
+}
+
+function mapQuotation(q: any): LiveQuotation {
+  return {
+    id: q.code || `QT-${q.id}`,
+    backendId: q.id,
+    date: q.quotation_date,
+    iso: q.quotation_date,
+    validTill: q.valid_till || q.quotation_date,
+    customerId: String(q.customer),
+    customerBackendId: q.customer,
+    customer: q.customer_name || `Customer #${q.customer}`,
+    customerGstin: q.customer_gstin || null,
+    customerAddress: q.customer_address || "—",
+    customerEmail: q.customer_email || "",
+    lines: (q.lines || []).map((l: any) => ({
+      itemId: l.item,
+      code: l.item_code || "",
+      name: l.item_name || l.description || "Item",
+      description: l.description || "",
+      qty: Number(l.quantity) || 1,
+      unit: "Nos",
+      rate: Number(l.unit_price) || 0,
+      defaultRate: Number(l.unit_price) || 0,
+      discount: Number(l.discount_percentage) || 0,
+      tax: Number(l.tax_rate) || 18,
+    })),
+    total: Number(q.total_amount) || 0,
+    status: q.status as QuoteStatus,
+    owner: q.assigned_owner_name || "Sales Team",
+    notes: q.notes || "",
+    terms: q.terms || defaultTerms,
+    attachments: 0,
+    convertedTo: q.converted_to,
+    createdAt: q.created_at,
+    updatedAt: q.updated_at,
+  };
+}
+
+function templateToLines(t: LiveTemplate): Line[] {
+  return (t.lines || []).map((l) => ({
+    code: l.item_code || String(l.item),
+    name: l.item_name || l.description || "Item",
+    description: l.description || "",
+    qty: Number(l.quantity) || 1,
+    unit: "Nos",
+    rate: Number(l.unit_price) || 0,
+    defaultRate: Number(l.unit_price) || 0,
+    discount: Number(l.discount_percentage) || 0,
+    tax: Number(l.tax_rate) || 18,
+  }));
+}
+
+function useQuoteActions(onMutated?: () => void) {
+  const nav = useNavigate();
+  const [rows, setRows] = useState<LiveQuotation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [converting, setConverting] = useState<LiveQuotation | null>(null);
+  const [convertingOrder, setConvertingOrder] = useState<LiveQuotation | null>(null);
+  const [preview, setPreview] = useState<LiveQuotation | null>(null);
+  const [editing, setEditing] = useState<LiveQuotation | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setLoading(true);
+      const res = await api.get<any>("/sales/quotations/?page_size=100");
+      const list = Array.isArray(res) ? res : (res?.results ?? []);
+      setRows(list.map(mapQuotation));
+    } catch {
+      // keep empty state on error
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const baseQuotes = apiQuotes;
-  const rows = useMemo(() => [...extra, ...baseQuotes].map((q) => ({ ...q, ...overrides[q.id] })), [overrides, extra, baseQuotes]);
-  const duplicate = (q: Quotation) => { const id = `QT-${341 + extra.length}`; setExtra((x) => [{ ...q, id, status: "Draft", date: new Date().toISOString().slice(0, 10), iso: new Date().toISOString().slice(0, 10) }, ...x]); toast.success(`Duplicated as ${id} (draft)`); };
-  const convert = (q: Quotation) => setConverting(q);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const notifyMutated = async () => {
+    await load();
+    onMutated?.();
+  };
+
+  const duplicate = async (q: LiveQuotation) => {
+    const custId = q.customerBackendId || Number(q.customerId);
+    if (!custId || Number.isNaN(custId)) {
+      toast.error("Cannot duplicate: missing customer reference.");
+      return;
+    }
+    const linesPayload = q.lines
+      .filter((l) => l.itemId)
+      .map((l) => ({
+        item: l.itemId,
+        description: l.description || l.name,
+        quantity: l.qty,
+        unit_price: l.rate,
+        discount_percentage: l.discount,
+        tax_rate: l.tax,
+      }));
+    if (linesPayload.length === 0) {
+      toast.error("Cannot duplicate quotation with no catalog lines.");
+      return;
+    }
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const validTill = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const created = await api.post<any>("/sales/quotations/", {
+        customer: custId,
+        quotation_date: today,
+        valid_till: validTill,
+        terms: q.terms || defaultTerms,
+        notes: q.notes || "",
+        status: "Draft",
+        lines: linesPayload,
+      });
+      toast.success(`Duplicated as ${created.code || `QT-${created.id}`} (Draft)`);
+      await notifyMutated();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to duplicate quotation");
+    }
+  };
+
+  const sendEmail = async (q: LiveQuotation) => {
+    const target = q.backendId || q.id;
+    try {
+      await api.post<any>(`/sales/quotations/${target}/send-email/`, {});
+      if (q.status === "Draft") {
+        await api.patch<any>(`/sales/quotations/${target}/`, { status: "Sent" });
+      }
+      toast.success(`Quotation ${q.id} emailed${q.customerEmail ? ` to ${q.customerEmail}` : " to customer"}`);
+      await notifyMutated();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send quotation email");
+    }
+  };
+
+  const updateStatus = async (q: LiveQuotation, status: QuoteStatus) => {
+    const target = q.backendId || q.id;
+    try {
+      await api.patch<any>(`/sales/quotations/${target}/`, { status });
+      toast.success(`${q.id} marked as ${status}`);
+      await notifyMutated();
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to mark ${q.id} as ${status}`);
+    }
+  };
+
+  const deleteQuote = async (q: LiveQuotation) => {
+    const target = q.backendId || q.id;
+    try {
+      await api.delete(`/sales/quotations/${target}/`);
+      toast.success(`Deleted quotation ${q.id}`);
+      await notifyMutated();
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to delete ${q.id}`);
+    }
+  };
+
+  const convert = (q: LiveQuotation) => setConverting(q);
+  const convertToOrder = (q: LiveQuotation) => setConvertingOrder(q);
+
   const dialogs = (
     <>
       <AlertDialog open={!!converting} onOpenChange={(o) => !o && setConverting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Convert {converting?.id} to a sale?</AlertDialogTitle>
-            <AlertDialogDescription>A sales invoice for {converting ? inr(converting.total) : ""} will be created for {converting?.customer}. Stock and accounts are updated only by the invoice, not by the quotation.</AlertDialogDescription>
+            <AlertDialogTitle>Convert {converting?.id} to a sales invoice?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A sales invoice for {converting ? inr(converting.total) : ""} will be created for {converting?.customer}. Stock and accounts are updated only by the invoice, not by the quotation.
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={async () => {
-              if (converting) {
-                try {
-                  const res = await api.post<any>(`/sales/quotations/${converting.id}/convert/`, {});
-                  toast.success(`Quotation ${converting.id} converted — invoice ${res.code} created!`);
-                  setOverrides((o) => ({ ...o, [converting.id]: { status: "Converted", convertedTo: res.code } }));
-                } catch (err: any) {
-                  toast.error(err?.message || "Failed to convert quotation");
+            <AlertDialogAction
+              onClick={async () => {
+                if (converting) {
+                  try {
+                    const res = await api.post<any>(`/sales/quotations/${converting.backendId || converting.id}/convert/`, {});
+                    toast.success(`Quotation ${converting.id} converted — invoice ${res.code} created!`);
+                    await notifyMutated();
+                  } catch (err: any) {
+                    toast.error(err?.message || "Failed to convert quotation");
+                  }
                 }
-              }
-              setConverting(null);
-            }}>Convert to sale</AlertDialogAction>
+                setConverting(null);
+              }}
+            >
+              Convert to invoice
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog open={!!convertingOrder} onOpenChange={(o) => !o && setConvertingOrder(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Convert {convertingOrder?.id} to a sales order?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A confirmed sales order for {convertingOrder ? inr(convertingOrder.total) : ""} will be created for {convertingOrder?.customer}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                if (convertingOrder) {
+                  try {
+                    const res = await api.post<any>(`/sales/quotations/${convertingOrder.backendId || convertingOrder.id}/convert-order/`, {});
+                    toast.success(`Quotation ${convertingOrder.id} converted — order ${res.code} created!`);
+                    await notifyMutated();
+                  } catch (err: any) {
+                    toast.error(err?.message || "Failed to convert quotation to order");
+                  }
+                }
+                setConvertingOrder(null);
+              }}
+            >
+              Convert to order
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
         <DialogContent className="max-w-3xl">
-          <DialogHeader><DialogTitle>Preview {preview?.id}</DialogTitle><DialogDescription>Valid till {preview?.validTill}</DialogDescription></DialogHeader>
-          {preview ? <DocumentSheet title="QUOTATION" number={preview.id} date={preview.date} customerId={preview.customerId} lines={preview.lines} /> : null}
+          <DialogHeader>
+            <DialogTitle>Preview {preview?.id}</DialogTitle>
+            <DialogDescription>Valid till {preview?.validTill}</DialogDescription>
+          </DialogHeader>
+          {preview ? (
+            <DocumentSheet
+              title="QUOTATION"
+              number={preview.id}
+              date={preview.date}
+              customerId={preview.customerId}
+              customerInfo={{
+                name: preview.customer,
+                address: preview.customerAddress || "—",
+                gstin: preview.customerGstin || "Unregistered",
+              }}
+              lines={preview.lines}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent className="max-h-[90vh] max-w-6xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit quotation {editing?.id}</DialogTitle>
+            <DialogDescription>Update items, validity, or terms and save directly to the database.</DialogDescription>
+          </DialogHeader>
+          {editing ? (
+            <DocumentEditor
+              key={editing.id}
+              mode="quotation"
+              initial={{
+                quoteId: editing.backendId || editing.id,
+                quoteCode: editing.id,
+                customerId: String(editing.customerBackendId || editing.customerId),
+                lines: editing.lines,
+                notes: editing.notes,
+                terms: editing.terms,
+                docDate: editing.iso,
+                docDue: editing.validTill,
+              }}
+              onSaved={() => {
+                setEditing(null);
+                void notifyMutated();
+              }}
+            />
+          ) : null}
         </DialogContent>
       </Dialog>
     </>
   );
-  return { rows, duplicate, convert, setPreview, dialogs, nav, setOverrides };
+
+  return {
+    rows,
+    loading,
+    load,
+    duplicate,
+    sendEmail,
+    updateStatus,
+    deleteQuote,
+    convert,
+    convertToOrder,
+    setPreview,
+    setEditing,
+    dialogs,
+    nav,
+  };
 }
 
 export function QuoteDashboard() {
   const { rows } = useQuoteActions();
   const statuses: QuoteStatus[] = ["Draft", "Sent", "Accepted", "Rejected", "Expired", "Converted"];
-  const data = statuses.map((s) => ({ s, count: rows.filter((q) => q.status === s).length, value: sum(rows.filter((q) => q.status === s), (q) => q.total) }));
+  const data = statuses.map((s) => ({
+    s,
+    count: rows.filter((q) => q.status === s).length,
+    value: sum(rows.filter((q) => q.status === s), (q) => q.total),
+  }));
   const decided = rows.filter((q) => ["Accepted", "Converted", "Rejected"].includes(q.status));
   const won = decided.filter((q) => q.status !== "Rejected");
   const winRate = decided.length > 0 ? Math.round((won.length / decided.length) * 100) : 0;
-  const colors = ["var(--color-muted-foreground)", "var(--color-chart-2)", "var(--color-success)", "var(--color-destructive)", "var(--color-border-strong)", "var(--color-chart-1)"];
+  const colors = [
+    "var(--color-muted-foreground)",
+    "var(--color-chart-2)",
+    "var(--color-success)",
+    "var(--color-destructive)",
+    "var(--color-border-strong)",
+    "var(--color-chart-1)",
+  ];
   return (
     <>
-      <SectionHeader title="Quotation dashboard" description="Quotations are estimates only — they never change stock or accounts." actions={<Button size="sm" asChild><Link to="/quotations/$section" params={{ section: "create" }}><Plus className="size-4" /> New quotation</Link></Button>} />
+      <SectionHeader
+        title="Quotation dashboard"
+        description="Quotations are estimates only — they never change stock or accounts."
+        actions={
+          <Button size="sm" asChild>
+            <Link to="/quotations/$section" params={{ section: "create" }}>
+              <Plus className="size-4" /> New quotation
+            </Link>
+          </Button>
+        }
+      />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <KpiCard label="Open quotations" value={String(rows.filter((q) => q.status === "Sent" || q.status === "Draft").length)} hint={inr(sum(rows.filter((q) => q.status === "Sent"), (q) => q.total)) + " awaiting reply"} />
         <KpiCard label="Accepted" value={String(rows.filter((q) => q.status === "Accepted").length)} hint="Ready to convert" tone="up" />
@@ -127,19 +424,44 @@ export function QuoteDashboard() {
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel title="Value by status" className="xl:col-span-2">
-          <div className="h-60"><ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} margin={{ left: -8, right: 8, top: 8 }}><CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} /><XAxis dataKey="s" tickLine={false} axisLine={false} fontSize={12} /><YAxis tickFormatter={(n: number) => `₹${(n / 100000).toFixed(1)}L`} tickLine={false} axisLine={false} fontSize={12} /><RTooltip formatter={(v: number) => inr(v)} contentStyle={{ borderRadius: 8, fontSize: 12 }} /><Bar dataKey="value" radius={[4, 4, 0, 0]}>{data.map((_, i) => <Cell key={i} fill={colors[i]} />)}</Bar></BarChart>
-          </ResponsiveContainer></div>
+          <div className="h-60">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data} margin={{ left: -8, right: 8, top: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                <XAxis dataKey="s" tickLine={false} axisLine={false} fontSize={12} />
+                <YAxis tickFormatter={(n: number) => `₹${(n / 100000).toFixed(1)}L`} tickLine={false} axisLine={false} fontSize={12} />
+                <RTooltip formatter={(v: number) => inr(v)} contentStyle={{ borderRadius: 8, fontSize: 12 }} />
+                <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                  {data.map((_, i) => (
+                    <Cell key={i} fill={colors[i]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </Panel>
         <Panel title="Accepted — awaiting conversion" bodyClassName="p-0">
-          <ul className="divide-y divide-border">
-            {rows.filter((q) => q.status === "Accepted").map((q) => (
-              <li key={q.id} className="flex items-center justify-between gap-2 px-4 py-3">
-                <div className="min-w-0"><Link to="/quotations/view/$id" params={{ id: q.id }} className="font-medium text-accent hover:underline">{q.id}</Link><p className="truncate text-xs text-muted-foreground">{q.customer}</p></div>
-                <span className="text-sm font-medium tabular">{inr(q.total)}</span>
-              </li>
-            ))}
-          </ul>
+          {rows.filter((q) => q.status === "Accepted").length === 0 ? (
+            <div className="p-5">
+              <EmptyState title="No accepted quotes waiting" description="Mark a sent quotation as Accepted to queue it for conversion." />
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {rows
+                .filter((q) => q.status === "Accepted")
+                .map((q) => (
+                  <li key={q.id} className="flex items-center justify-between gap-2 px-4 py-3">
+                    <div className="min-w-0">
+                      <Link to="/quotations/view/$id" params={{ id: q.id }} className="font-medium text-accent hover:underline">
+                        {q.id}
+                      </Link>
+                      <p className="truncate text-xs text-muted-foreground">{q.customer}</p>
+                    </div>
+                    <span className="text-sm font-medium tabular">{inr(q.total)}</span>
+                  </li>
+                ))}
+            </ul>
+          )}
         </Panel>
       </div>
     </>
@@ -150,9 +472,28 @@ export function QuoteList() {
   const a = useQuoteActions();
   return (
     <>
-      <SectionHeader title="Quotations" description="All quotations with status, validity and conversion." actions={<><ExportButtons exportEndpoint="/sales/quotations/export/" filenamePrefix="quotations" moduleName="Quotations" /><Button size="sm" asChild><Link to="/quotations/$section" params={{ section: "create" }}><Plus className="size-4" /> New quotation</Link></Button></>} />
-      <DataTable<Quotation & { backendId?: number }> rows={a.rows} getId={(q) => q.id} entity="quotation" removeLabel="Delete"
-        search={(q) => `${q.id} ${q.customer}`} searchPlaceholder="Search quotation or customer"
+      <SectionHeader
+        title="Quotations"
+        description="All quotations with status, validity and conversion."
+        actions={
+          <>
+            <ExportButtons exportEndpoint="/sales/quotations/export/" filenamePrefix="quotations" moduleName="Quotations" />
+            <Button size="sm" asChild>
+              <Link to="/quotations/$section" params={{ section: "create" }}>
+                <Plus className="size-4" /> New quotation
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <DataTable<LiveQuotation>
+        rows={a.rows}
+        getId={(q) => q.id}
+        entity="quotation"
+        removeLabel="Delete"
+        onDelete={(q) => void a.deleteQuote(q)}
+        search={(q) => `${q.id} ${q.customer}`}
+        searchPlaceholder="Search quotation or customer"
         filters={[{ label: "Status", get: (q) => q.status }, { label: "Owners", get: (q) => q.owner }]}
         onRowClick={(q) => a.nav({ to: "/quotations/view/$id", params: { id: q.id } })}
         extraActions={[
@@ -165,11 +506,26 @@ export function QuoteList() {
               void downloadAuthedFile(`/sales/quotations/${target}/pdf/`, `${q.id}.pdf`, `Downloading ${q.id} PDF...`);
             },
           },
-          { label: "Duplicate", icon: <Copy className="size-4" />, onClick: a.duplicate },
-          { label: "Send", icon: <Send className="size-4" />, onClick: (q) => { a.setOverrides((o) => ({ ...o, [q.id]: { status: "Sent" } })); toast.success(`${q.id} sent to customer`); }, show: (q) => q.status === "Draft" },
-          { label: "Convert to sale", icon: <ArrowRightLeft className="size-4" />, onClick: a.convert, show: (q) => q.status === "Accepted" },
+          { label: "Edit", icon: <Pencil className="size-4" />, onClick: a.setEditing, show: (q) => q.status !== "Converted" },
+          { label: "Duplicate", icon: <Copy className="size-4" />, onClick: (q) => void a.duplicate(q) },
+          { label: "Email customer", icon: <Send className="size-4" />, onClick: (q) => void a.sendEmail(q), show: (q) => q.status === "Draft" || q.status === "Sent" },
+          { label: "Mark accepted", icon: <Check className="size-4" />, onClick: (q) => void a.updateStatus(q, "Accepted"), show: (q) => q.status === "Draft" || q.status === "Sent" },
+          { label: "Mark rejected", icon: <X className="size-4" />, onClick: (q) => void a.updateStatus(q, "Rejected"), show: (q) => q.status === "Sent" || q.status === "Accepted" },
+          { label: "Convert to order", icon: <ShoppingCart className="size-4" />, onClick: a.convertToOrder, show: (q) => q.status === "Accepted" || q.status === "Sent" },
+          { label: "Convert to invoice", icon: <ArrowRightLeft className="size-4" />, onClick: a.convert, show: (q) => q.status === "Accepted" || q.status === "Sent" },
         ]}
-        detail={(q) => <DetailGrid items={[["Customer", q.customer], ["Date", q.date], ["Valid till", q.validTill], ["Items", String(q.lines.length)], ["Total", inr(q.total)], ["Status", <QuoteBadge key="s" s={q.status} />]]} />}
+        detail={(q) => (
+          <DetailGrid
+            items={[
+              ["Customer", q.customer],
+              ["Date", q.date],
+              ["Valid till", q.validTill],
+              ["Items", String(q.lines.length)],
+              ["Total", inr(q.total)],
+              ["Status", <QuoteBadge key="s" s={q.status} />],
+            ]}
+          />
+        )}
         columns={[
           { key: "id", header: "Quotation", sort: (q) => q.id, render: (q) => <Link to="/quotations/view/$id" params={{ id: q.id }} className="font-medium text-accent hover:underline">{q.id}</Link> },
           { key: "date", header: "Date", sort: (q) => q.iso, render: (q) => <M>{q.date}</M> },
@@ -178,135 +534,613 @@ export function QuoteList() {
           { key: "owner", header: "Owner", className: "hidden xl:table-cell", render: (q) => <M>{q.owner}</M> },
           { key: "total", header: "Total", align: "right", sort: (q) => q.total, render: (q) => <span className="font-medium">{inr(q.total)}</span> },
           { key: "status", header: "Status", render: (q) => <QuoteBadge s={q.status} /> },
-        ]} />
+        ]}
+      />
       {a.dialogs}
     </>
   );
 }
 
 export function QuoteCreate() {
-  const [tpl, setTpl] = useState<string>("");
+  const [templates, setTemplates] = useState<LiveTemplate[]>([]);
+  const [tplId, setTplId] = useState<string>("");
   const nav = useNavigate();
-  const lines = tpl ? templateLines(tpl) : undefined;
+
+  useEffect(() => {
+    api.get<any>("/sales/quotation-templates/?page_size=100")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setTemplates(list.filter((t: LiveTemplate) => t.is_active !== false));
+      })
+      .catch(() => setTemplates([]));
+  }, []);
+
+  const selected = templates.find((t) => String(t.id) === tplId);
+  const initial = selected
+    ? {
+      lines: templateToLines(selected),
+      terms: selected.default_terms || defaultTerms,
+    }
+    : undefined;
+
   return (
     <>
       <SectionHeader title="Create quotation" description="Prepare an estimate for a customer. Nothing is reserved in stock and no accounting entry is made." />
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3 text-sm">
         <FileStack className="size-4 text-accent" /> Start from template:
-        {quoteTemplates.map((t) => <Button key={t.id} size="sm" variant={tpl === t.id ? "default" : "outline"} onClick={() => setTpl(tpl === t.id ? "" : t.id)}>{t.name}</Button>)}
+        {templates.length > 0 ? (
+          templates.map((t) => (
+            <Button key={t.id} size="sm" variant={tplId === String(t.id) ? "default" : "outline"} onClick={() => setTplId(tplId === String(t.id) ? "" : String(t.id))}>
+              {t.name}
+            </Button>
+          ))
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            No saved templates yet — <Link to="/quotations/$section" params={{ section: "templates" }} className="text-accent underline">create one in Quotation templates</Link>.
+          </span>
+        )}
       </div>
-      <DocumentEditor key={tpl} mode="quotation" initial={lines ? { lines } : undefined} onSaved={() => nav({ to: "/quotations/$section", params: { section: "list" } })} />
+      <DocumentEditor key={tplId || "blank"} mode="quotation" initial={initial} onSaved={() => nav({ to: "/quotations/$section", params: { section: "list" } })} />
     </>
   );
 }
 
-function templateLines(id: string): Line[] {
-  const t = quoteTemplates.find((x) => x.id === id)!;
-  return t.items.map((code) => { const p = products.find((x) => x.code === code)!; return { code, name: p.name, description: "", qty: p.unit === "Job" || p.unit === "Trip" ? 1 : 500, unit: p.unit, rate: p.price, defaultRate: p.price, discount: 0, tax: p.tax }; });
-}
-
 export function QuoteTemplates() {
-  const [open, setOpen] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<LiveTemplate[]>([]);
+  const [items, setItems] = useState<CatalogItemOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [usingTpl, setUsingTpl] = useState<LiveTemplate | null>(null);
+  const [editingTpl, setEditingTpl] = useState<Partial<LiveTemplate> | null>(null);
+  const [deletingTpl, setDeletingTpl] = useState<LiveTemplate | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [tplRes, itemRes] = await Promise.all([
+        api.get<any>("/sales/quotation-templates/?page_size=100"),
+        api.get<any>("/catalog/items/?page_size=100"),
+      ]);
+      const tplList = Array.isArray(tplRes) ? tplRes : (tplRes?.results ?? []);
+      const itemList = Array.isArray(itemRes) ? itemRes : (itemRes?.results ?? []);
+      setTemplates(tplList);
+      setItems(
+        itemList.map((x: any) => ({
+          id: x.id,
+          code: x.code,
+          name: x.name,
+          unit: x.uom_code || "Nos",
+          price: Number(x.selling_price) || 0,
+          tax: Number(x.default_tax_rate) || 18,
+        })),
+      );
+    } catch {
+      toast.error("Failed to load quotation templates");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const openNewTemplate = () => {
+    const first = items[0];
+    setEditingTpl({
+      name: "",
+      description: "",
+      default_terms: defaultTerms,
+      is_active: true,
+      lines: first
+        ? [
+          {
+            item: first.id,
+            item_code: first.code,
+            item_name: first.name,
+            description: "",
+            quantity: 1,
+            unit_price: first.price,
+            discount_percentage: 0,
+            tax_rate: first.tax,
+          },
+        ]
+        : [],
+    });
+  };
+
+  const saveTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTpl?.name?.trim()) {
+      toast.error("Template name is required");
+      return;
+    }
+    const validLines = (editingTpl.lines || []).filter((l) => l.item && Number(l.quantity) > 0);
+    if (validLines.length === 0) {
+      toast.error("Add at least one item line to the template");
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload = {
+        name: editingTpl.name.trim(),
+        description: editingTpl.description || "",
+        default_terms: editingTpl.default_terms || defaultTerms,
+        is_active: editingTpl.is_active !== false,
+        lines: validLines.map((l) => ({
+          item: l.item,
+          description: l.description || "",
+          quantity: Number(l.quantity) || 1,
+          unit_price: Number(l.unit_price) || 0,
+          discount_percentage: Number(l.discount_percentage) || 0,
+          tax_rate: Number(l.tax_rate) || 18,
+        })),
+      };
+      if (editingTpl.id) {
+        await api.patch(`/sales/quotation-templates/${editingTpl.id}/`, payload);
+        toast.success(`Template "${payload.name}" updated`);
+      } else {
+        await api.post("/sales/quotation-templates/", payload);
+        toast.success(`Template "${payload.name}" created`);
+      }
+      setEditingTpl(null);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save template");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUseTemplate = async (tpl: LiveTemplate) => {
+    setUsingTpl(tpl);
+    try {
+      await api.patch(`/sales/quotation-templates/${tpl.id}/`, {
+        usage_count: (tpl.usage_count || 0) + 1,
+      });
+      await loadData();
+    } catch {
+      // non-blocking counter update
+    }
+  };
+
   return (
     <>
-      <SectionHeader title="Quotation templates" description="Reusable product bundles for common school and business orders." />
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {quoteTemplates.map((t) => {
-          const ls = templateLines(t.id);
-          return (
+      <SectionHeader
+        title="Quotation templates"
+        description="Reusable product bundles for common school and business orders."
+        actions={
+          <Button size="sm" onClick={openNewTemplate}>
+            <Plus className="size-4" /> New template
+          </Button>
+        }
+      />
+      {loading ? (
+        <div className="p-8 text-center text-sm text-muted-foreground">Loading quotation templates...</div>
+      ) : templates.length === 0 ? (
+        <Panel>
+          <EmptyState
+            title="No quotation templates yet"
+            description="Create reusable product bundles so sales staff can draft quotes in one click."
+            action={
+              <Button size="sm" onClick={openNewTemplate}>
+                <Plus className="size-4" /> Create first template
+              </Button>
+            }
+          />
+        </Panel>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {templates.map((t) => (
             <Panel key={t.id} bodyClassName="flex h-full flex-col p-4">
-              <p className="font-semibold">{t.name}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{t.desc}</p>
-              <ul className="mt-3 flex-1 space-y-1 text-sm">{ls.map((l) => <li key={l.code} className="flex justify-between gap-2"><span className="truncate">{l.name}</span><span className="shrink-0 tabular text-muted-foreground">₹{l.rate}</span></li>)}</ul>
-              <div className="mt-4 flex items-center justify-between"><span className="text-xs text-muted-foreground">Used {t.used} times</span><Button size="sm" onClick={() => setOpen(t.id)}>Use template</Button></div>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold">{t.name}</p>
+                  <p className="text-[11px] font-mono text-muted-foreground">{t.code}</p>
+                </div>
+                <div className="flex gap-1">
+                  <Button variant="ghost" size="icon" className="size-7" aria-label="Edit template" onClick={() => setEditingTpl(t)}>
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="size-7 text-destructive" aria-label="Delete template" onClick={() => setDeletingTpl(t)}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">{t.description || "—"}</p>
+              <ul className="mt-3 flex-1 space-y-1 text-sm">
+                {(t.lines || []).map((l, idx) => (
+                  <li key={l.id ?? idx} className="flex justify-between gap-2">
+                    <span className="truncate">{l.item_name || l.description}</span>
+                    <span className="shrink-0 tabular text-muted-foreground">₹{Number(l.unit_price).toLocaleString("en-IN")}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-4 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">Used {t.usage_count || 0} times</span>
+                <Button size="sm" onClick={() => void handleUseTemplate(t)}>
+                  Use template
+                </Button>
+              </div>
             </Panel>
-          );
-        })}
-      </div>
-      <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={!!usingTpl} onOpenChange={(o) => !o && setUsingTpl(null)}>
         <DialogContent className="max-h-[90vh] max-w-6xl overflow-y-auto">
-          <DialogHeader><DialogTitle>New quotation from template</DialogTitle><DialogDescription>{quoteTemplates.find((t) => t.id === open)?.name}</DialogDescription></DialogHeader>
-          {open ? <DocumentEditor mode="quotation" initial={{ lines: templateLines(open) }} onSaved={() => setOpen(null)} /> : null}
+          <DialogHeader>
+            <DialogTitle>New quotation from template</DialogTitle>
+            <DialogDescription>{usingTpl?.name}</DialogDescription>
+          </DialogHeader>
+          {usingTpl ? (
+            <DocumentEditor
+              key={usingTpl.id}
+              mode="quotation"
+              initial={{
+                lines: templateToLines(usingTpl),
+                terms: usingTpl.default_terms || defaultTerms,
+              }}
+              onSaved={() => setUsingTpl(null)}
+            />
+          ) : null}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={!!editingTpl} onOpenChange={(o) => !o && setEditingTpl(null)}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editingTpl?.id ? `Edit template ${editingTpl.code}` : "New quotation template"}</DialogTitle>
+            <DialogDescription>Bundle items and default terms for quick quotation creation.</DialogDescription>
+          </DialogHeader>
+          {editingTpl ? (
+            <form className="space-y-4" onSubmit={saveTemplate}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Template name" required>
+                  <Input
+                    required
+                    value={editingTpl.name || ""}
+                    onChange={(e) => setEditingTpl({ ...editingTpl, name: e.target.value })}
+                    placeholder="e.g. School ID Card Bundle (500 Nos)"
+                  />
+                </Field>
+                <Field label="Description">
+                  <Input
+                    value={editingTpl.description || ""}
+                    onChange={(e) => setEditingTpl({ ...editingTpl, description: e.target.value })}
+                    placeholder="Short description shown on template card"
+                  />
+                </Field>
+              </div>
+              <Field label="Default terms & conditions">
+                <Textarea
+                  rows={3}
+                  value={editingTpl.default_terms ?? defaultTerms}
+                  onChange={(e) => setEditingTpl({ ...editingTpl, default_terms: e.target.value })}
+                />
+              </Field>
+              <div className="max-h-72 overflow-auto rounded-md border border-border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="min-w-52">Product</TableHead>
+                      <TableHead className="w-24 text-right">Qty</TableHead>
+                      <TableHead className="w-28 text-right">Rate (₹)</TableHead>
+                      <TableHead className="w-24 text-right">Tax %</TableHead>
+                      <TableHead className="w-10" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(editingTpl.lines || []).map((l, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell>
+                          <Select
+                            value={String(l.item)}
+                            onValueChange={(v) => {
+                              const picked = items.find((it) => String(it.id) === v);
+                              const next = [...(editingTpl.lines || [])];
+                              next[idx] = {
+                                ...l,
+                                item: Number(v),
+                                item_code: picked?.code || "",
+                                item_name: picked?.name || "",
+                                unit_price: picked?.price ?? l.unit_price,
+                                tax_rate: picked?.tax ?? l.tax_rate,
+                              };
+                              setEditingTpl({ ...editingTpl, lines: next });
+                            }}
+                          >
+                            <SelectTrigger className="h-8">
+                              <SelectValue placeholder="Choose item" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {items.map((it) => (
+                                <SelectItem key={it.id} value={String(it.id)}>
+                                  {it.name} ({it.code})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={1}
+                            step="any"
+                            className="h-8 text-right"
+                            value={l.quantity}
+                            onChange={(e) => {
+                              const next = [...(editingTpl.lines || [])];
+                              next[idx] = { ...l, quantity: Number(e.target.value) };
+                              setEditingTpl({ ...editingTpl, lines: next });
+                            }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            className="h-8 text-right"
+                            value={l.unit_price}
+                            onChange={(e) => {
+                              const next = [...(editingTpl.lines || [])];
+                              next[idx] = { ...l, unit_price: Number(e.target.value) };
+                              setEditingTpl({ ...editingTpl, lines: next });
+                            }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            className="h-8 text-right"
+                            value={l.tax_rate}
+                            onChange={(e) => {
+                              const next = [...(editingTpl.lines || [])];
+                              next[idx] = { ...l, tax_rate: Number(e.target.value) };
+                              setEditingTpl({ ...editingTpl, lines: next });
+                            }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-8"
+                            onClick={() =>
+                              setEditingTpl({
+                                ...editingTpl,
+                                lines: (editingTpl.lines || []).filter((_, j) => j !== idx),
+                              })
+                            }
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const first = items[0];
+                  if (!first) {
+                    toast.error("Add products in Inventory > Products first");
+                    return;
+                  }
+                  setEditingTpl({
+                    ...editingTpl,
+                    lines: [
+                      ...(editingTpl.lines || []),
+                      {
+                        item: first.id,
+                        item_code: first.code,
+                        item_name: first.name,
+                        description: "",
+                        quantity: 1,
+                        unit_price: first.price,
+                        discount_percentage: 0,
+                        tax_rate: first.tax,
+                      },
+                    ],
+                  });
+                }}
+              >
+                <Plus className="size-4" /> Add item line
+              </Button>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setEditingTpl(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Saving..." : editingTpl.id ? "Save template" : "Create template"}
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deletingTpl} onOpenChange={(o) => !o && setDeletingTpl(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete template {deletingTpl?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Existing quotations already created from this template will not be affected.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                if (!deletingTpl) return;
+                try {
+                  await api.delete(`/sales/quotation-templates/${deletingTpl.id}/`);
+                  toast.success(`Deleted template "${deletingTpl.name}"`);
+                  setDeletingTpl(null);
+                  await loadData();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to delete template");
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
 
 export function QuoteDetail({ id }: { id: string }) {
-  const a = useQuoteActions();
-  const [qData, setQData] = useState<any>(null);
+  const [qData, setQData] = useState<LiveQuotation | null>(null);
+  const [quoteAttachments, setQuoteAttachments] = useState<Attachment[]>([]);
+  const [uploadingAtt, setUploadingAtt] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const loadDetail = useCallback(async () => {
     setLoading(true);
-    api.get<any>(`/sales/quotations/${id}/`)
-      .then((res) => {
-        setQData({
-          id: res.code || `QT-${res.id}`,
-          backendId: res.id,
-          date: res.quotation_date,
-          iso: res.quotation_date,
-          validTill: res.valid_until || res.quotation_date,
-          customerId: String(res.customer),
-          customer: res.customer_name || `Customer #${res.customer}`,
-          lines: (res.lines || []).map((l: any) => ({
-            code: l.item_code || "",
-            name: l.item_name || l.description || "Item",
-            description: l.description || "",
-            qty: Number(l.quantity) || 1,
-            unit: "Nos",
-            rate: Number(l.unit_price) || 0,
-            defaultRate: Number(l.unit_price) || 0,
-            discount: Number(l.discount_percentage) || 0,
-            tax: Number(l.tax_rate) || 18,
+    try {
+      const res = await api.get<any>(`/sales/quotations/${id}/`);
+      const mapped = mapQuotation(res);
+      setQData(mapped);
+      try {
+        const attRes = await api.get<any>(`/sales/attachments/?quotation=${res.id}&page_size=100`);
+        const attList = Array.isArray(attRes) ? attRes : (attRes?.results ?? []);
+        setQuoteAttachments(
+          attList.map((x: any) => ({
+            id: String(x.id),
+            name: x.name,
+            type: (x.file_type || "PDF") as Attachment["type"],
+            size: x.file_size || "—",
+            uploaded: x.created_at ? new Date(x.created_at).toLocaleDateString() : "—",
+            by: x.uploaded_by || currentUser.name,
+            record: x.record_ref || mapped.id,
+            category: x.category || "Quotation",
+            customer: x.customer_name || mapped.customer,
           })),
-          total: Number(res.total_amount) || 0,
-          status: res.status as QuoteStatus,
-          owner: "Admin",
-          notes: res.notes || "",
-          terms: res.terms || defaultTerms,
-          attachments: 0,
-          convertedTo: res.converted_to,
-        });
-      })
-      .catch(() => {
-        const found = a.rows.find((x) => x.id === id);
-        setQData(found || null);
-      })
-      .finally(() => setLoading(false));
-  }, [id, a.rows]);
+        );
+      } catch {
+        setQuoteAttachments([]);
+      }
+    } catch {
+      setQData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  const a = useQuoteActions(() => {
+    void loadDetail();
+  });
+
+  useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
 
   if (loading) {
     return <div className="p-8 text-center text-sm text-muted-foreground">Loading quotation...</div>;
   }
   const q = qData;
-  if (!q) return <EmptyState title="Quotation not found" description={`No quotation ${id}.`} action={<Button asChild variant="outline"><Link to="/quotations/$section" params={{ section: "list" }}>Back to quotations</Link></Button>} />;
+  if (!q) {
+    return (
+      <EmptyState
+        title="Quotation not found"
+        description={`No quotation ${id}.`}
+        action={
+          <Button asChild variant="outline">
+            <Link to="/quotations/$section" params={{ section: "list" }}>
+              Back to quotations
+            </Link>
+          </Button>
+        }
+      />
+    );
+  }
 
-  const c = customers.find((x) => x.id === q.customerId) || {
-    id: q.customerId,
-    name: q.customer,
-    contact: "Primary Contact",
-    phone: "—",
-    email: "—",
+  const formatTimestamp = (isoTs?: string, fallbackDate?: string) => {
+    if (!isoTs) return fallbackDate || "—";
+    const d = new Date(isoTs);
+    return Number.isNaN(d.getTime()) ? (fallbackDate || "—") : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
   };
+
   const hist = [
-    { id: "1", kind: "Quotation", when: `${q.date}, 11:05`, text: `${q.id} created`, by: q.owner },
-    ...(q.status !== "Draft" ? [{ id: "2", kind: "Email", when: `${q.date}, 11:30`, text: `Sent to ${c.email}`, by: q.owner }] : []),
-    ...(["Accepted", "Converted"].includes(q.status) ? [{ id: "3", kind: "Call", when: "24 Sep 2026, 16:10", text: `${c.contact} confirmed acceptance`, by: q.owner }] : []),
-    ...(q.status === "Converted" ? [{ id: "4", kind: "Sale", when: "25 Sep 2026, 10:00", text: `Converted to ${q.convertedTo}`, by: "Anoop Krishnan" }] : []),
-    ...(q.status === "Rejected" ? [{ id: "5", kind: "Note", when: "23 Sep 2026, 12:00", text: "Customer chose a lower quote", by: q.owner }] : []),
+    { id: "1", kind: "Quotation", when: formatTimestamp(q.createdAt, q.date), text: `${q.id} created`, by: q.owner },
+    ...(q.status !== "Draft"
+      ? [{ id: "2", kind: "Email", when: formatTimestamp(q.updatedAt, q.date), text: `Shared with ${q.customerEmail || q.customer}`, by: q.owner }]
+      : []),
+    ...(["Accepted", "Converted"].includes(q.status)
+      ? [{ id: "3", kind: "Call", when: formatTimestamp(q.updatedAt, q.date), text: `${q.customer} confirmed acceptance`, by: q.owner }]
+      : []),
+    ...(q.status === "Converted" && q.convertedTo
+      ? [{ id: "4", kind: "Sale", when: formatTimestamp(q.updatedAt, q.date), text: `Converted to ${q.convertedTo}`, by: q.owner }]
+      : []),
+    ...(q.status === "Rejected"
+      ? [{ id: "5", kind: "Note", when: formatTimestamp(q.updatedAt, q.date), text: "Quotation marked Rejected", by: q.owner }]
+      : []),
   ].reverse();
+
+  const handleUploadAttachments = async (files: FileList) => {
+    if (!q.backendId) return;
+    setUploadingAtt(true);
+    try {
+      for (const f of Array.from(files)) {
+        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : ["xls", "xlsx", "csv"].includes(ext) ? "Excel" : ext === "zip" ? "ZIP" : "Word";
+        await api.post("/sales/attachments/", {
+          name: f.name,
+          file_type: fileType,
+          file_size: `${Math.max(0.1, f.size / 1048576).toFixed(1)} MB`,
+          category: "Quotation",
+          customer: q.customerBackendId || null,
+          quotation: q.backendId,
+          record_ref: q.id,
+          uploaded_by: currentUser.name,
+        });
+      }
+      toast.success(`Attached ${files.length} file(s) to ${q.id}`);
+      await loadDetail();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save attachment");
+    } finally {
+      setUploadingAtt(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (attId: string) => {
+    try {
+      await api.delete(`/sales/attachments/${attId}/`);
+      toast.success("Attachment removed");
+      await loadDetail();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete attachment");
+    }
+  };
+
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Link to="/quotations/$section" params={{ section: "list" }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Quotations</Link>
-          <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold sm:text-2xl">{q.id} <QuoteBadge s={q.status} /></h1>
-          <p className="text-sm text-muted-foreground">{q.customer} · valid till {q.validTill}</p>
+          <Link to="/quotations/$section" params={{ section: "list" }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="size-3" /> Quotations
+          </Link>
+          <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold sm:text-2xl">
+            {q.id} <QuoteBadge s={q.status} />
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {q.customer} · valid till {q.validTill}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => a.setPreview(q)}><Eye className="size-4" /> Preview</Button>
+          <Button variant="outline" size="sm" onClick={() => a.setPreview(q)}>
+            <Eye className="size-4" /> Preview
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -316,6 +1150,8 @@ export function QuoteDetail({ id }: { id: string }) {
                 number: q.id,
                 date: q.date,
                 partyName: q.customer,
+                partyAddress: q.customerAddress || "",
+                partyGstin: q.customerGstin || "",
                 lines: q.lines,
                 extraMeta: [["Valid Till", q.validTill], ["Status", q.status]],
               })
@@ -326,44 +1162,91 @@ export function QuoteDetail({ id }: { id: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              void downloadAuthedFile(
-                `/sales/quotations/${q.backendId || q.id}/pdf/`,
-                `${q.id}.pdf`,
-                `Downloading ${q.id} PDF...`,
-              )
-            }
+            onClick={() => void downloadAuthedFile(`/sales/quotations/${q.backendId || q.id}/pdf/`, `${q.id}.pdf`, `Downloading ${q.id} PDF...`)}
           >
             <Download className="size-4" /> Download PDF
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              a.setOverrides((o) => ({ ...o, [q.id]: { status: "Sent" } }));
-              toast.success(`Quotation ${q.id} sent to ${c.email}`);
-            }}
-          >
-            <Send className="size-4" /> Send
+          {q.status !== "Converted" ? (
+            <Button variant="outline" size="sm" onClick={() => a.setEditing(q)}>
+              <Pencil className="size-4" /> Edit
+            </Button>
+          ) : null}
+          {q.status === "Draft" || q.status === "Sent" ? (
+            <Button variant="outline" size="sm" onClick={() => void a.sendEmail(q)}>
+              <Send className="size-4" /> Email
+            </Button>
+          ) : null}
+          {q.status === "Draft" || q.status === "Sent" ? (
+            <Button variant="outline" size="sm" onClick={() => void a.updateStatus(q, "Accepted")}>
+              <Check className="size-4" /> Accept
+            </Button>
+          ) : null}
+          {q.status === "Sent" || q.status === "Accepted" ? (
+            <Button variant="outline" size="sm" onClick={() => void a.updateStatus(q, "Rejected")}>
+              <X className="size-4" /> Reject
+            </Button>
+          ) : null}
+          <Button variant="outline" size="sm" onClick={() => void a.duplicate(q)}>
+            <Copy className="size-4" /> Duplicate
           </Button>
-          <Button variant="outline" size="sm" onClick={() => a.duplicate(q)}><Copy className="size-4" /> Duplicate</Button>
-          {q.status === "Accepted" ? <Button size="sm" onClick={() => a.convert(q)}><ArrowRightLeft className="size-4" /> Convert to sale</Button> : null}
-          {q.status === "Converted" && q.convertedTo ? <Button size="sm" variant="secondary" disabled>Converted to {q.convertedTo}</Button> : null}
+          {q.status === "Accepted" || q.status === "Sent" ? (
+            <>
+              <Button variant="outline" size="sm" onClick={() => a.convertToOrder(q)}>
+                <ShoppingCart className="size-4" /> To Order
+              </Button>
+              <Button size="sm" onClick={() => a.convert(q)}>
+                <ArrowRightLeft className="size-4" /> To Invoice
+              </Button>
+            </>
+          ) : null}
+          {q.status === "Converted" && q.convertedTo ? (
+            <Button size="sm" variant="secondary" disabled>
+              Converted to {q.convertedTo}
+            </Button>
+          ) : null}
         </div>
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
-          <DocumentSheet title="QUOTATION" number={q.id} date={q.date} customerId={q.customerId} lines={q.lines}
-            extra={<div className="sm:text-right"><p className="text-xs text-muted-foreground">Validity</p><p>Valid till {q.validTill}</p><p>Prepared by {q.owner}</p></div>} />
+          <DocumentSheet
+            title="QUOTATION"
+            number={q.id}
+            date={q.date}
+            customerId={q.customerId}
+            customerInfo={{
+              name: q.customer,
+              address: q.customerAddress || "—",
+              gstin: q.customerGstin || "Unregistered",
+            }}
+            lines={q.lines}
+            extra={
+              <div className="sm:text-right">
+                <p className="text-xs text-muted-foreground">Validity</p>
+                <p>Valid till {q.validTill}</p>
+                <p>Prepared by {q.owner}</p>
+              </div>
+            }
+          />
           <div className="grid gap-4 md:grid-cols-2">
-            <Panel title="Notes"><p className="text-sm text-muted-foreground">{q.notes || "No notes."}</p></Panel>
-            <Panel title="Terms & conditions"><p className="whitespace-pre-line text-sm text-muted-foreground">{q.terms}</p></Panel>
+            <Panel title="Notes">
+              <p className="text-sm text-muted-foreground">{q.notes || "No notes."}</p>
+            </Panel>
+            <Panel title="Terms & conditions">
+              <p className="whitespace-pre-line text-sm text-muted-foreground">{q.terms}</p>
+            </Panel>
           </div>
-          <AttachmentPanel items={attachments.slice(0, q.attachments)} compact />
+          <AttachmentPanel items={quoteAttachments} compact uploading={uploadingAtt} onUpload={handleUploadAttachments} onDelete={handleDeleteAttachment} />
         </div>
         <div className="space-y-4">
-          <Panel title="Customer"><Link to="/crm/customer/$id" params={{ id: c.id }} className="font-medium hover:text-accent">{c.name}</Link><p className="text-sm text-muted-foreground">{c.contact} · {c.phone}</p></Panel>
-          <Panel title="History"><Timeline items={hist} /></Panel>
+          <Panel title="Customer">
+            <Link to="/crm/customer/$id" params={{ id: q.customerId }} className="font-medium hover:text-accent">
+              {q.customer}
+            </Link>
+            <p className="text-sm text-muted-foreground">{q.customerEmail || q.customerAddress || "—"}</p>
+          </Panel>
+          <Panel title="History">
+            <Timeline items={hist} />
+          </Panel>
         </div>
       </div>
       {a.dialogs}
