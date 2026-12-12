@@ -10,8 +10,9 @@ const set = (fn: (s: State) => State) => { state = fn(state); subs.forEach((f) =
 export const useOps = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => state);
 
 let seq = 1;
-const move = (s: State, code: string, qty: number, type: Movement["type"], ref: string, user: string): Movement => {
-  const it = s.items.find((i) => i.code === code)!;
+const move = (s: State, code: string, qty: number, type: Movement["type"], ref: string, user: string): Movement | null => {
+  const it = s.items.find((i) => i.code === code);
+  if (!it) return null;
   return { id: `MV-N${seq++}`, date: "27 Sep 2026", iso: "2026-09-27", code, type, qty, prev: it.stock, next: it.stock + qty, ref, user, warehouse: it.warehouse };
 };
 const applyStock = (list: Item[], changes: Record<string, number>) => list.map((i) => (changes[i.code] ? { ...i, stock: Math.round((i.stock + changes[i.code]!) * 1000) / 1000, lastMovedDays: 0 } : i));
@@ -20,7 +21,11 @@ import { api, getAccessToken } from "@/lib/api";
 
 export const ops = {
   adjust(code: string, qty: number, reason: string, user: string) {
-    set((s) => ({ ...s, movements: [move(s, code, qty, "Adjustment", reason, user), ...s.movements], items: applyStock(s.items, { [code]: qty }) }));
+    set((s) => {
+      const entry = move(s, code, qty, "Adjustment", reason, user);
+      if (!entry) return s;
+      return { ...s, movements: [entry, ...s.movements], items: applyStock(s.items, { [code]: qty }) };
+    });
   },
   setMin(code: string, min: number, max?: number) {
     set((s) => ({ ...s, items: s.items.map((i) => (i.code === code ? { ...i, min, max: max ?? i.max } : i)) }));
@@ -30,8 +35,9 @@ export const ops = {
   },
   completeProduction(id: string, consumed: { code: string; qty: number }[], produced: number, wastage: number, user: string) {
     set((s) => {
-      const o = s.production.find((p) => p.id === id)!;
-      const mv = [move(s, o.product, produced, "Production", id, user), ...consumed.map((c) => move(s, c.code, -c.qty, "Consumption", id, user))];
+      const o = s.production.find((p) => p.id === id);
+      if (!o || o.status === "Completed") return s;
+      const mv = [move(s, o.product, produced, "Production", id, user), ...consumed.map((c) => move(s, c.code, -c.qty, "Consumption", id, user))].filter((m): m is Movement => m !== null);
       const changes: Record<string, number> = { [o.product]: produced };
       consumed.forEach((c) => (changes[c.code] = (changes[c.code] ?? 0) - c.qty));
       return { ...s, items: applyStock(s.items, changes), movements: [...mv, ...s.movements], production: s.production.map((p) => (p.id === id ? { ...p, status: "Completed", produced, wastage } : p)) };
@@ -39,12 +45,14 @@ export const ops = {
   },
   postBill(b: Bill, user: string) {
     set((s) => {
-      const exists = s.bills.some((x) => x.id === b.id);
+      const existing = s.bills.find((x) => x.id === b.id);
+      if (existing?.stage === "Posted") return s;
       const posted = { ...b, stage: "Posted" as const };
       const stocked = b.lines.filter((l) => s.items.some((i) => i.code === l.code && i.type !== "Service"));
       const changes: Record<string, number> = {};
       stocked.forEach((l) => (changes[l.code] = (changes[l.code] ?? 0) + l.qty));
-      return { ...s, items: applyStock(s.items, changes), movements: [...stocked.map((l) => move(s, l.code, l.qty, "Purchase", b.id, user)), ...s.movements], bills: exists ? s.bills.map((x) => (x.id === b.id ? posted : x)) : [posted, ...s.bills] };
+      const newMoves = stocked.map((l) => move(s, l.code, l.qty, "Purchase", b.id, user)).filter((m): m is Movement => m !== null);
+      return { ...s, items: applyStock(s.items, changes), movements: [...newMoves, ...s.movements], bills: existing ? s.bills.map((x) => (x.id === b.id ? posted : x)) : [posted, ...s.bills] };
     });
   },
   saveBill(b: Bill) {

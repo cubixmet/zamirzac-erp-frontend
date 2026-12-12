@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { NoAccess, PermModuleProvider, moduleForBase, useCan, useCurrentRole } from "@/lib/access";
+import { downloadAuthedFile, downloadTabularExport, extractTableFromDom, type TabularExportPayload } from "@/lib/download";
 import type { PermAction } from "@/data/admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,7 @@ export function ModuleLayout({ title, base, sections }: { title: string; base: M
   return (
     <AppShell title={title} breadcrumbs={[title, active?.label || title]}>
       <div className="flex flex-col gap-5 2xl:flex-row">
-        <nav aria-label={`${title} sections`} className="min-w-0 2xl:w-52 2xl:shrink-0">
+        <nav aria-label={`${title} sections`} className="min-w-0 2xl:w-52 2xl:shrink-0 print:hidden">
           <div className="flex gap-1 overflow-x-auto pb-1 2xl:sticky 2xl:top-20 2xl:flex-col 2xl:gap-4 2xl:overflow-visible">
             {groups.map((g) => (
               <div key={g} className="flex gap-1 2xl:flex-col">
@@ -67,18 +68,28 @@ function Guard({ title, activeLabel, permitted, children }: { title: string; act
   return <>{children}</>;
 }
 
+export type ExportConfig = Omit<TabularExportPayload, "format">;
+
 export function ReportToolbar({
   onSearch,
   accountOptions,
   account,
   onAccount,
   extra,
+  exportEndpoint,
+  filenamePrefix,
+  getTabularData,
+  moduleName,
 }: {
   onSearch?: (q: string) => void;
   accountOptions?: string[];
   account?: string | undefined;
   onAccount?: (v: string) => void;
   extra?: ReactNode;
+  exportEndpoint?: string;
+  filenamePrefix?: string;
+  getTabularData?: () => ExportConfig | null;
+  moduleName?: string;
 }) {
   const [period, setPeriod] = useState("month");
   return (
@@ -106,41 +117,73 @@ export function ReportToolbar({
       ) : null}
       {onSearch ? (
         <div className="relative min-w-44 flex-1">
-          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
           <Input onChange={(e) => onSearch(e.target.value)} placeholder="Search entries" className="h-9 pl-8" />
         </div>
       ) : <div className="flex-1" />}
       {extra}
-      <ExportButtons />
+      <ExportButtons
+        exportEndpoint={exportEndpoint}
+        filenamePrefix={filenamePrefix}
+        getTabularData={getTabularData}
+        moduleName={moduleName}
+      />
     </div>
   );
 }
 
-export function ExportButtons() {
+export function ExportButtons({
+  exportEndpoint,
+  filenamePrefix,
+  getTabularData,
+  moduleName,
+}: {
+  exportEndpoint?: string | undefined;
+  filenamePrefix?: string | undefined;
+  getTabularData?: (() => ExportConfig | null) | undefined;
+  moduleName?: string | undefined;
+}) {
   const canExport = useCan("Export");
   if (!canExport) return <Button variant="outline" size="sm" disabled title="Your role cannot export from this module"><Download className="size-4" /> Export locked</Button>;
 
-  const exportTableToCsv = () => {
-    const table = document.querySelector("table");
-    if (!table) {
-      toast.error("No data table found on this page to export");
+  const runExport = async (fmt: "csv" | "xlsx" | "pdf") => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const stem = filenamePrefix || "export";
+    if (exportEndpoint) {
+      const sep = exportEndpoint.includes("?") ? "&" : "?";
+      await downloadAuthedFile(
+        `${exportEndpoint}${sep}format=${fmt}`,
+        `${stem}_${stamp}.${fmt}`,
+        `Exporting ${fmt.toUpperCase()}...`,
+      );
       return;
     }
-    const rows = Array.from(table.querySelectorAll("tr"));
-    const csvLines = rows.map((tr) => {
-      const cells = Array.from(tr.querySelectorAll("th, td"));
-      return cells.map((td) => `"${(td.textContent || "").trim().replace(/"/g, '""')}"`).join(",");
+
+    const structured = getTabularData?.();
+    if (structured) {
+      await downloadTabularExport({
+        module: moduleName || structured.module || "Reports",
+        ...structured,
+        format: fmt,
+        filename: structured.filename || `${stem}_${stamp}`,
+      });
+      return;
+    }
+
+    const dom = extractTableFromDom();
+    if (!dom) {
+      toast.error("No exportable table or structured data found on this page");
+      return;
+    }
+    const pageHeading = (document.querySelector("h1")?.textContent || "ERP Export").trim();
+    await downloadTabularExport({
+      module: moduleName || "Reports",
+      format: fmt,
+      title: pageHeading,
+      headers: dom.headers,
+      rows: dom.rows,
+      filename: `${stem}_${stamp}`,
     });
-    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `export_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success("Table exported to CSV/Excel");
   };
 
   return (
@@ -150,8 +193,9 @@ export function ExportButtons() {
           <Button variant="outline" size="sm"><Download className="size-4" /> Export</Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={() => window.print()}><FileText className="size-4" /> PDF</DropdownMenuItem>
-          <DropdownMenuItem onClick={exportTableToCsv}><FileSpreadsheet className="size-4" /> Excel (.csv)</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void runExport("pdf")}><FileText className="size-4" /> Download PDF</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void runExport("xlsx")}><FileSpreadsheet className="size-4" /> Excel (.xlsx)</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void runExport("csv")}><FileText className="size-4" /> CSV (.csv)</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>

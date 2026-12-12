@@ -14,6 +14,7 @@ import { company } from "@/config/company";
 import { inr } from "@/lib/format";
 import { axis, k, tip } from "@/components/ops/common";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
+import { downloadTabularExport } from "@/lib/download";
 
 export type Row = Record<string, string | number>;
 export type Col = { key: string; header: string; kind?: "inr" | "num" | "pct" | "status" | "text"; total?: boolean };
@@ -153,32 +154,35 @@ function ReportRunner({ category, report }: { category: string; report: Report }
 
   const chartData = report.chart ? rows.slice(0, 14).map((r) => ({ x: (String(r[report.chart!.x] ?? "")).split(/[,—(]/)[0]?.trim().slice(0, 18) || "", y: Number(r[report.chart!.y] ?? 0) })) : [];
 
-  const exportCsv = (format: "csv" | "excel") => {
+  const runServerExport = async (format: "csv" | "xlsx" | "pdf") => {
     if (!rows.length) {
       toast.error("No report rows to export");
       return;
     }
     const cols = report.cols;
-    const headerRow = cols.map((c) => `"${(c.header || c.key).replace(/"/g, '""')}"`).join(",");
-    const dataRows = rows.map((r) =>
-      cols
-        .map((c) => {
-          const val = r[c.key];
-          return `"${String(val ?? "").replace(/"/g, '""')}"`;
-        })
-        .join(",")
-    );
-    const content = "\uFEFF" + [headerRow, ...dataRows].join("\r\n");
-    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${report.label.toLowerCase().replace(/[^a-z0-9]/g, "_")}.${format === "excel" ? "csv" : "csv"}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success(`${report.label} exported successfully`);
+    const headers = cols.map((c) => c.header || c.key);
+    const bodyRows = rows.map((r) => cols.map((c) => (r[c.key] ?? "") as string | number));
+    const totals = cols.some((c) => c.total)
+      ? cols.map((c, i) =>
+          c.total
+            ? rows.reduce((a, r) => a + Number(r[c.key] ?? 0), 0)
+            : i === 0
+              ? `Total (${rows.length})`
+              : "",
+        )
+      : undefined;
+
+    await downloadTabularExport({
+      module: "Reports",
+      format,
+      title: report.label,
+      subtitle: `${category}${report.date ? ` · ${applied.from} to ${applied.to}` : ""} · Generated ${stamp}`,
+      headers,
+      rows: bodyRows,
+      ...(totals ? { totals } : {}),
+      filename: report.label.toLowerCase().replace(/[^a-z0-9]/g, "_"),
+      landscape: cols.length > 6,
+    });
   };
 
   return (
@@ -210,11 +214,11 @@ function ReportRunner({ category, report }: { category: string; report: Report }
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><FileSpreadsheet className="size-4" /> Export</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => exportCsv("excel")}><FileSpreadsheet className="size-4" /> Excel (.csv)</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportCsv("csv")}><FileText className="size-4" /> CSV</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void runServerExport("xlsx")}><FileSpreadsheet className="size-4" /> Excel (.xlsx)</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void runServerExport("csv")}><FileText className="size-4" /> CSV (.csv)</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button size="sm" variant="outline" onClick={() => window.print()}><Download className="size-4" /> Download PDF</Button>
+          <Button size="sm" variant="outline" onClick={() => void runServerExport("pdf")}><Download className="size-4" /> Download PDF</Button>
         </div>
       </div>
 

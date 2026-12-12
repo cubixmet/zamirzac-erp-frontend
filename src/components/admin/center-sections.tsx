@@ -1,6 +1,7 @@
 import { AppLink } from "@/components/erp/AppLink";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, getAccessToken, notificationsApi, PaginatedResponse } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Bell, BellOff, Boxes, CheckCheck, CheckCircle2, FileText, IndianRupee, RefreshCw, Settings2, ShoppingCart, Trash2, UserRound, Workflow } from "lucide-react";
 import { toast } from "sonner";
@@ -16,15 +17,17 @@ import { type NotifCat, type Notif } from "@/data/admin";
 export const notifIcon: Record<NotifCat, typeof Bell> = { System: Settings2, "Low stock": Boxes, Payment: IndianRupee, Approval: CheckCircle2, Quotation: FileText, Purchase: ShoppingCart, Employee: UserRound, Automation: Workflow };
 const cats: ("All" | "Unread" | NotifCat)[] = ["All", "Unread", "System", "Low stock", "Payment", "Approval", "Quotation", "Purchase", "Employee", "Automation"];
 
+type ClientNotif = Notif & { isBroadcast?: boolean };
+
 // Shared session store backed by backend API
-let store: Notif[] = [];
+let store: ClientNotif[] = [];
 let hasFetched = false;
 let isFetching = false;
 const subs = new Set<() => void>();
 
 export const notifStore = {
   get: () => store,
-  set: (n: Notif[]) => { store = n; subs.forEach((f) => f()); },
+  set: (n: ClientNotif[]) => { store = n; subs.forEach((f) => f()); },
   subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
 };
 
@@ -43,6 +46,7 @@ export async function fetchNotifications(force: boolean = false) {
           body: n.body,
           when: n.when || "Recently",
           read: n.read !== undefined ? n.read : (n.is_read || false),
+          isBroadcast: Boolean(n.is_broadcast),
           link: n.link || "/notifications",
         }))
       );
@@ -93,21 +97,29 @@ export function NotificationsPage() {
     }
   };
 
-  const handleDismiss = async (id: string | number) => {
-    notifStore.set(list.filter((x) => x.id !== id));
+  const handleDismiss = async (item: ClientNotif) => {
+    if (item.isBroadcast) {
+      toast.info("System broadcast notifications cannot be dismissed.");
+      return;
+    }
+    const prev = list;
+    notifStore.set(list.filter((x) => x.id !== item.id));
     try {
-      await notificationsApi.deleteNotification(id);
+      await notificationsApi.deleteNotification(item.id);
     } catch {
+      notifStore.set(prev);
       toast.error("Failed to remove notification");
     }
   };
 
   const handleClearAll = async () => {
-    notifStore.set([]);
-    toast.success("Notifications cleared");
+    const prev = list;
+    notifStore.set(list.filter((x) => x.isBroadcast));
     try {
       await notificationsApi.clearAll();
+      toast.success("Personal notifications cleared");
     } catch {
+      notifStore.set(prev);
       toast.error("Failed to clear notifications");
     }
   };
@@ -202,9 +214,11 @@ export function NotificationsPage() {
                   <Button size="sm" variant="ghost" onClick={() => mark(n.id, !n.read)}>
                     {n.read ? "Mark unread" : "Mark read"}
                   </Button>
-                  <Button size="icon" variant="ghost" className="size-8" aria-label="Dismiss" onClick={() => handleDismiss(n.id)}>
-                    <BellOff className="size-4" />
-                  </Button>
+                  {!n.isBroadcast ? (
+                    <Button size="icon" variant="ghost" className="size-8" aria-label="Dismiss" onClick={() => handleDismiss(n)}>
+                      <BellOff className="size-4" />
+                    </Button>
+                  ) : null}
                 </div>
               </li>
             );
@@ -236,6 +250,7 @@ export function NotificationsPage() {
 
 
 export function ActivityLogPage() {
+  const canViewActivity = useCan("View", "Settings");
   const storeRows = useAudit();
   const [rows, setRows] = useState<AuditRow[]>(storeRows);
   const [totalCount, setTotalCount] = useState<number>(storeRows.length);
@@ -249,6 +264,11 @@ export function ActivityLogPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const fetchActivity = (p: number, size: number, search: string, mod?: string, act?: string) => {
+    if (!canViewActivity) {
+      setRows([]);
+      setTotalCount(0);
+      return;
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }

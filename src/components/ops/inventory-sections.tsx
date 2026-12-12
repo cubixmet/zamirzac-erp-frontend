@@ -163,9 +163,9 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
 
   const fetchItems = () => {
     Promise.all([
-      api.get<any>("/catalog/items/"),
-      api.get<any>("/catalog/categories/"),
-      api.get<any>("/catalog/uoms/"),
+      api.get<any>("/catalog/items/?page_size=100"),
+      api.get<any>("/catalog/categories/?page_size=100"),
+      api.get<any>("/catalog/uoms/?page_size=100"),
     ])
       .then(([itemRes, catRes, uomRes]) => {
         const itemList = Array.isArray(itemRes) ? itemRes : (itemRes?.results ?? []);
@@ -333,7 +333,7 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
 
   return (
     <>
-      <SectionHeader title={title} description={description} actions={<ExportButtons />} />
+      <SectionHeader title={title} description={description} actions={<ExportButtons exportEndpoint="/catalog/items/export/" filenamePrefix="inventory_items" moduleName="Inventory" />} />
       {preset ? null : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{(["Raw Material", "Finished Good", "Consumable", "Service"] as const).map((t) => (
           <div key={t} className="flex items-center justify-between rounded-lg border border-border bg-card p-3"><TypeBadge type={t} /><span className="text-lg font-semibold tabular">{items.filter((i) => i.type === t).length}</span></div>))}</div>
@@ -467,7 +467,7 @@ export function StockOverview() {
 
   return (
     <>
-      <SectionHeader title="Stock overview" description="Catalog inventory master and warehouse stock configuration." actions={<ExportButtons />} />
+      <SectionHeader title="Stock overview" description="Catalog inventory master and warehouse stock configuration." actions={<ExportButtons exportEndpoint="/catalog/items/export/" filenamePrefix="stock_overview" moduleName="Inventory" />} />
       <Tabs value={wh} onValueChange={setWh}>
         <TabsList className="flex-wrap">
           <TabsTrigger value="all">All warehouses</TabsTrigger>
@@ -604,7 +604,7 @@ export function StockMovements() {
       <SectionHeader
         title="Stock movements"
         description="Historical stock ledger from purchases, production, sales, returns and adjustments."
-        actions={<ExportButtons />}
+        actions={<ExportButtons exportEndpoint="/catalog/movements/export/" filenamePrefix="stock_movements" moduleName="Inventory" />}
       />
       <Tabs value={wh} onValueChange={setWh}>
         <TabsList className="flex-wrap">
@@ -1273,11 +1273,12 @@ function FilteredList({
 
   const loadItems = () => {
     setLoading(true);
-    api.get<any>("/catalog/items/")
+    api.get<any>("/catalog/items/?page_size=100")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         if (list.length > 0) {
-          const mapped: Item[] = list.map((i: any) => ({
+          const mapped: (Item & { backendId?: number })[] = list.map((i: any) => ({
+            backendId: i.id,
             code: i.code,
             name: i.name,
             type: (i.item_type || "Raw Material") as Item["type"],
@@ -1336,11 +1337,15 @@ function FilteredList({
     }
   };
 
-  const handlePlanProduction = async (item: Item) => {
+  const handlePlanProduction = async (item: Item & { backendId?: number }) => {
     const planned = Math.max(1, (item.min || 0) - item.stock || 100);
+    if (!item.backendId) {
+      toast.error(`Cannot plan production: database ID missing for ${item.code}`);
+      return;
+    }
     try {
       await api.post("/manufacturing/orders/", {
-        product: item.code,
+        product: item.backendId,
         planned_quantity: planned,
         status: "Planned",
         order_date: new Date().toISOString().slice(0, 10),
@@ -1354,7 +1359,7 @@ function FilteredList({
 
   return (
     <>
-      <SectionHeader title={title} description={description} actions={<ExportButtons />} />
+      <SectionHeader title={title} description={description} actions={<ExportButtons moduleName="Inventory" filenamePrefix="stock_alerts" />} />
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-accent" />

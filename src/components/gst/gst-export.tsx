@@ -15,7 +15,8 @@ import { inr } from "@/lib/format";
 import { companyConfig as company } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 import { cn } from "@/lib/utils";
-import { settingsApi } from "@/lib/api";
+import { gstApi, settingsApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { useLiveGstData, type GstInvoice } from "./sections";
 
 // ---------- Persistent local session stores ----------
@@ -24,7 +25,7 @@ function createPersistentStore<T>(key: string, initial: T) {
   try {
     const saved = localStorage.getItem(key);
     if (saved) v = JSON.parse(saved);
-  } catch {}
+  } catch { }
 
   const subs = new Set<() => void>();
   return {
@@ -33,7 +34,7 @@ function createPersistentStore<T>(key: string, initial: T) {
       v = typeof n === "function" ? (n as (p: T) => T)(v) : n;
       try {
         localStorage.setItem(key, JSON.stringify(v));
-      } catch {}
+      } catch { }
       subs.forEach((f) => f());
     },
     sub: (f: () => void) => {
@@ -82,6 +83,10 @@ const reportTypes = [
 
 const fys = ["FY 2026-27", "FY 2025-26"];
 const months = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
+const MONTH_NUM_MAP: Record<string, number> = {
+  Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6,
+  Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12,
+};
 const sum = (r: GstInvoice[], f: (x: GstInvoice) => number) => r.reduce((a, x) => a + f(x), 0);
 const steps = ["Select period", "Select report", "Prepare data", "Preview", "Generate Excel", "Email finance team"];
 
@@ -269,6 +274,10 @@ export function GstExport() {
   const reset = () => { setStage("idle"); setMessage(""); };
   const prepare = () => { setStage("preparing"); setTimeout(() => setStage("preview"), 400); };
 
+  const monthNum = MONTH_NUM_MAP[month] ?? 10;
+  const backendReportType =
+    type.id === "sales" ? "gstr1" : type.id === "purchase" ? "gstr2" : type.id;
+
   const generate = (then?: () => void) => {
     setStage("generating");
     setTimeout(() => {
@@ -290,40 +299,45 @@ export function GstExport() {
         },
         ...h,
       ]);
-      toast.success(`${file} generated`);
+      toast.success(`${file} prepared`);
       then?.();
-    }, 500);
+    }, 250);
   };
 
-  const send = () => {
+  const send = async () => {
     if (!to.length) { toast.error("Select at least one finance-team recipient"); return; }
     setStage("sending");
-    const first = historyStore.get()[0];
-    if (first) {
-      historyStore.set((h) => h.map((r, i) => (i === 0 ? { ...r, recipients: to, status: "Sent" } : r)));
-    }
-    setTimeout(() => {
+    try {
+      const res = await gstApi.sendEmail({
+        type: backendReportType,
+        year,
+        month: monthNum,
+        recipients: to,
+        subject,
+        body,
+      });
+      const first = historyStore.get()[0];
+      if (first) {
+        historyStore.set((h) => h.map((r, i) => (i === 0 ? { ...r, recipients: to, status: "Sent" } : r)));
+      }
       setStage("generated");
-      toast.success(`Report emailed to ${to.length} recipient(s) — marked Sent`);
-    }, 600);
+      toast.success(res.message || `Report emailed to ${to.length} recipient(s)`);
+    } catch (err: any) {
+      const first = historyStore.get()[0];
+      if (first) {
+        historyStore.set((h) => h.map((r, i) => (i === 0 ? { ...r, recipients: to, status: "Failed" } : r)));
+      }
+      setStage("generated");
+      toast.error(err?.message || "Failed to send GST email via backend");
+    }
   };
 
   const handleDownloadCsv = () => {
-    const rows = type.src === "sales" ? sales : type.src === "purchase" ? purchases : sales;
-    const csvLines = ["Voucher,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total"];
-    rows.forEach((s) => {
-      csvLines.push(`"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`);
-    });
-    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${file.replace(/\.xlsx$/i, ".csv")}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(`${file} downloaded`);
+    void downloadAuthedFile(
+      `/finance/gstr/export/?type=${encodeURIComponent(backendReportType)}&year=${year}&month=${monthNum}&format=xlsx`,
+      file,
+      `Downloading ${file}...`,
+    );
   };
 
   return (
@@ -413,10 +427,10 @@ export function GstExport() {
                 <Textarea rows={8} value={body} onChange={(e) => setMessage(e.target.value)} className="rounded-none border-0 text-sm focus-visible:ring-0" />
               </div>
               <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <Button size="sm" variant="outline" disabled={stage !== "generated"} onClick={send}>
+                <Button size="sm" variant="outline" disabled={stage !== "generated"} onClick={() => void send()}>
                   <Mail className="size-4" /> Email to Finance Team
                 </Button>
-                <Button size="sm" disabled={stage === "generating" || stage === "sending"} onClick={() => (stage === "generated" ? send() : generate(() => setTimeout(send, 50)))}>
+                <Button size="sm" disabled={stage === "generating" || stage === "sending"} onClick={() => (stage === "generated" ? void send() : generate(() => { void send(); }))}>
                   {stage === "sending" ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Generate &amp; Email
                 </Button>
               </div>
@@ -429,16 +443,46 @@ export function GstExport() {
   );
 }
 
-function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; sales?: GstInvoice[]; purchases?: GstInvoice[] }) {
-  const rows = useStore(historyStore);
+function HistoryTable({ limit }: { limit?: number; sales?: GstInvoice[]; purchases?: GstInvoice[] }) {
+  const localRows = useStore(historyStore);
+  const [serverRows, setServerRows] = useState<HistoryRow[]>([]);
+
+  useEffect(() => {
+    gstApi.getEmailHistory()
+      .then((logs) => {
+        if (!Array.isArray(logs)) return;
+        setServerRows(
+          logs.map((l) => ({
+            id: l.id,
+            file: `${l.record || "GSTR"}.xlsx`,
+            report: l.description || "GST Statement",
+            period: l.record?.replace(/^GST-[A-Z0-9]+-/, "") || "Monthly",
+            fy: "",
+            rows: 0,
+            size: "Email",
+            recipients: [],
+            status: "Sent",
+            by: l.by || "System",
+            at: l.at || "",
+          })),
+        );
+      })
+      .catch(() => {});
+  }, [localRows.length]);
+
+  const rows = [...serverRows, ...localRows];
   const shown = limit ? rows.slice(0, limit) : rows;
 
-  const retry = (id: string) => {
-    historyStore.set((h) => h.map((r) => (r.id === id ? { ...r, status: "Pending" } : r)));
-    setTimeout(() => {
-      historyStore.set((h) => h.map((r) => (r.id === id ? { ...r, status: "Sent" } : r)));
-      toast.success("Delivery retried and marked Sent");
-    }, 800);
+  const retry = async (r: HistoryRow) => {
+    try {
+      const repLower = r.report.toLowerCase();
+      const gtype = repLower.includes("3b") ? "gstr3b" : repLower.includes("hsn") ? "hsn" : repLower.includes("2") || repLower.includes("purchase") ? "gstr2" : "gstr1";
+      await gstApi.sendEmail({ type: gtype, ...(r.recipients.length ? { recipients: r.recipients } : {}) });
+      historyStore.set((h) => h.map((x) => (x.id === r.id ? { ...x, status: "Sent" } : x)));
+      toast.success("GST email dispatched successfully");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to retry GST email dispatch");
+    }
   };
 
   return (
@@ -483,26 +527,14 @@ function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; s
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          const csvLines = ["Voucher,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total"];
-                          const sourceRows = r.report.toLowerCase().includes("purchase") ? purchases : sales;
-                          sourceRows.forEach((s) => {
-                            csvLines.push(`"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`);
-                          });
-                          const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `${r.file.replace(/\.xlsx$/i, ".csv")}`;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          URL.revokeObjectURL(url);
-                          toast.success(`${r.file} downloaded`);
+                          const repLower = r.report.toLowerCase();
+                          const gtype = repLower.includes("3b") ? "gstr3b" : repLower.includes("hsn") ? "hsn" : repLower.includes("2") || repLower.includes("purchase") ? "gstr2" : "gstr1";
+                          void downloadAuthedFile(`/finance/gstr/export/?type=${gtype}&format=xlsx`, r.file, `Downloading ${r.file}...`);
                         }}
                       >
                         <Download className="size-4" />
                       </Button>
-                      {r.status === "Failed" ? <Button size="sm" variant="outline" onClick={() => retry(r.id)}>Retry</Button> : null}
+                      {r.status === "Failed" ? <Button size="sm" variant="outline" onClick={() => void retry(r)}>Retry</Button> : null}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -516,7 +548,6 @@ function HistoryTable({ limit, sales = [], purchases = [] }: { limit?: number; s
 }
 
 export function GstEmailHistory() {
-  const { sales, purchases } = useLiveGstData();
   const rows = useStore(historyStore);
   const c = (s: string) => rows.filter((r) => r.status === s).length;
   return (
@@ -530,7 +561,7 @@ export function GstEmailHistory() {
           </Panel>
         ))}
       </div>
-      <HistoryTable sales={sales} purchases={purchases} />
+      <HistoryTable />
     </>
   );
 }
@@ -541,13 +572,24 @@ export function FinanceRecipientsPanel() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
 
+  const syncRecipientsToServer = (nextList: Recipient[]) => {
+    financeStore.set(nextList);
+    const activeEmails = nextList.filter((r) => r.isDefault).map((r) => r.email).join(", ");
+    void settingsApi.updateSection("gst", {
+      auto_email_gstr_monthly: autoEmail,
+      gstr_dispatch_day: dispatchDay,
+      gstr_recipient_email: activeEmails || nextList.map((r) => r.email).join(", "),
+    }).catch(() => {});
+  };
+
   const add = () => {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast.error("Enter a valid email address"); return; }
     if (list.some((r) => r.email === email)) { toast.error("Email already in recipients list"); return; }
-    financeStore.set((l) => [...l, { email, name: name || "Finance Specialist", isDefault: false }]);
+    const nextList = [...list, { email, name: name || "Finance Specialist", isDefault: true }];
+    syncRecipientsToServer(nextList);
     setEmail("");
     setName("");
-    toast.success("Recipient added and saved");
+    toast.success("Recipient added and synced");
   };
 
   const [autoEmail, setAutoEmail] = useState(false);
@@ -604,9 +646,9 @@ export function FinanceRecipientsPanel() {
             </span>
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               Selected by default
-              <Switch checked={r.isDefault} onCheckedChange={(v) => financeStore.set((l) => l.map((x) => (x.email === r.email ? { ...x, isDefault: v } : x)))} />
+              <Switch checked={r.isDefault} onCheckedChange={(v) => syncRecipientsToServer(list.map((x) => (x.email === r.email ? { ...x, isDefault: v } : x)))} />
             </label>
-            <Button size="icon" variant="ghost" className="size-8" aria-label={`Remove ${r.email}`} onClick={() => financeStore.set((l) => l.filter((x) => x.email !== r.email))}>
+            <Button size="icon" variant="ghost" className="size-8" aria-label={`Remove ${r.email}`} onClick={() => syncRecipientsToServer(list.filter((x) => x.email !== r.email))}>
               <Trash2 className="size-4" />
             </Button>
           </div>
@@ -690,7 +732,7 @@ export function ExportPreferencesPanel() {
     setToggles(updated);
     try {
       localStorage.setItem("gst_export_toggles", JSON.stringify(updated));
-    } catch {}
+    } catch { }
     toast.success("Export preference updated");
   };
 
@@ -702,7 +744,7 @@ export function ExportPreferencesPanel() {
           value={naming}
           onChange={(v) => {
             setNaming(v);
-            try { localStorage.setItem("gst_naming_pref", v); } catch {}
+            try { localStorage.setItem("gst_naming_pref", v); } catch { }
             toast.success("File naming format updated");
           }}
           options={[
@@ -715,7 +757,7 @@ export function ExportPreferencesPanel() {
           value={amountFmt}
           onChange={(v) => {
             setAmountFmt(v);
-            try { localStorage.setItem("gst_amount_fmt_pref", v); } catch {}
+            try { localStorage.setItem("gst_amount_fmt_pref", v); } catch { }
             toast.success("Amount format updated");
           }}
           options={[

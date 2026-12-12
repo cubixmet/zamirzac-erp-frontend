@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Check, CheckCircle2, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,8 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, ApiError, purchasesApi } from "@/lib/api";
+import { api, ApiError, getStoredUser, purchasesApi, resolveMediaUrl } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
 import type { Attachment } from "@/data/sales";
@@ -210,7 +211,7 @@ export function Suppliers() {
 
   return (
     <>
-      <SectionHeader title="Suppliers" description="Vendors for card materials, ribbons, lanyards, fittings and packaging." actions={<ExportButtons />} />
+      <SectionHeader title="Suppliers" description="Vendors for card materials, ribbons, lanyards, fittings and packaging." actions={<ExportButtons exportEndpoint="/parties/suppliers/export/" filenamePrefix="suppliers" moduleName="Purchase" />} />
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-accent" />
@@ -316,11 +317,18 @@ export function PurchaseOrders() {
 
   return (
     <>
-      <SectionHeader title="Purchase orders" description="Orders placed with suppliers and their receipt status." actions={<><ExportButtons /><Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New purchase order</Button></>} />
+      <SectionHeader title="Purchase orders" description="Orders placed with suppliers and their receipt status." actions={<><ExportButtons exportEndpoint="/purchases/orders/export/" filenamePrefix="purchase_orders" moduleName="Purchase" /><Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New purchase order</Button></>} />
       <DataTable rows={rows} getId={(p) => p.id} entity="purchase order" search={(p) => `${p.id} ${p.supplier}`} date={(p) => p.iso}
         filters={[{ label: "Statuses", get: (p) => p.status }, { label: "Suppliers", get: (p) => p.supplier }]} removeLabel="Delete"
         onDelete={handleDeleteOrder}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (p) => {
+              void downloadAuthedFile(`/purchases/orders/${p.backendId || p.id}/pdf/`, `${p.id}.pdf`, `Downloading ${p.id} PDF...`);
+            },
+          },
           { label: "Mark as received", icon: <Check className="size-4" />, show: (p) => p.status === "Sent" || p.status === "Partially Received", onClick: async (p) => {
             try {
               await api.patch(`/purchases/orders/${p.backendId || p.id}/`, { status: "Received" });
@@ -394,6 +402,7 @@ export function NewPurchaseOrder() {
         id: String(s.id),
         code: s.code || `SUP-${s.id}`,
         name: s.name,
+        email: s.email || "",
         city: s.city || "—",
         gstin: s.gstin || "—",
         terms: s.payment_terms || "30 days",
@@ -487,10 +496,13 @@ export function NewPurchaseOrder() {
       const created = await api.post<any>("/purchases/orders/", payload);
       if (statusStr === "Sent" && created?.id) {
         try {
-          const emailRes = await purchasesApi.sendPurchaseOrder(created.id, sup?.email);
+          const emailRes = await purchasesApi.sendPurchaseOrder(created.id, sup?.email || undefined);
           toast.success(emailRes?.message || `Purchase order ${created.code || "PO"} sent to supplier via email`, { id: "po-save" });
         } catch (emailErr: any) {
-          toast.success(`Purchase order ${created.code || "PO"} saved & marked as sent`, { id: "po-save" });
+          toast.warning(
+            `Purchase order ${created.code || "PO"} saved, but email was not sent: ${emailErr?.message || "Check supplier email address"}`,
+            { id: "po-save" },
+          );
         }
       } else {
         toast.success(`Purchase order ${created?.code || "PO"} saved as draft`, { id: "po-save" });
@@ -637,7 +649,7 @@ export function PurchaseBills() {
         description="Supplier invoices move through review and confirmation before stock and accounts are updated."
         actions={
           <>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/purchases/bills/export/" filenamePrefix="purchase_bills" moduleName="Purchase" />
             <Button size="sm" variant="outline" asChild>
               <Link to="/purchase/$section" params={{ section: "ai-documents" }}>
                 <ScanLine className="size-4" /> Upload & extract
@@ -678,6 +690,11 @@ export function PurchaseBills() {
             { label: "Stages", get: (b) => b.stage, options: ["Draft", "Under review", "Confirmed", "Posted"] },
           ]}
           removeLabel="Void"
+          onDelete={async (b: any) => {
+            const targetId = b.backendId || b.id;
+            await api.post(`/purchases/bills/${targetId}/void/`, { reason: "Voided from UI" });
+            fetchBills(page, searchQuery, stageFilter, pageSize);
+          }}
           serverSide={{
             totalCount,
             page,
@@ -705,6 +722,13 @@ export function PurchaseBills() {
             },
           }}
           extraActions={[
+            {
+              label: "Download PDF",
+              icon: <Download className="size-4" />,
+              onClick: (b) => {
+                void downloadAuthedFile(`/purchases/bills/${b.backendId || b.id}/pdf/`, `${b.id}.pdf`, `Downloading ${b.id} PDF...`);
+              },
+            },
             {
               label: "Review & post",
               icon: <CheckCircle2 className="size-4" />,
@@ -884,6 +908,8 @@ export function NewBill() {
   const nav = useNavigate();
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
+  const [branchId, setBranchId] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [billNo, setBillNo] = useState("SCM/26-27/512");
   const [billDate, setBillDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -897,7 +923,16 @@ export function NewBill() {
     Promise.all([
       api.get<any>("/parties/suppliers/"),
       api.get<any>("/catalog/items/"),
-    ]).then(([supRes, itemRes]) => {
+      api.get<any>("/branches/?active_only=true").catch(() => []),
+    ]).then(([supRes, itemRes, branchRes]) => {
+      const bList = Array.isArray(branchRes) ? branchRes : (branchRes?.results ?? []);
+      setBranchesList(bList);
+      const userBranchId = getStoredUser()?.branch_id;
+      if (userBranchId && bList.some((b: any) => String(b.id) === String(userBranchId))) {
+        setBranchId(String(userBranchId));
+      } else if (bList.length > 0) {
+        setBranchId(String(bList[0].id));
+      }
       const sList = Array.isArray(supRes) ? supRes : (supRes?.results ?? []);
       const mappedSups = sList.map((s: any) => ({
         id: String(s.id),
@@ -997,7 +1032,7 @@ export function NewBill() {
         };
       });
 
-      const payload = {
+      const payload: Record<string, any> = {
         supplier: targetSupId,
         supplier_bill_no: billNo.trim(),
         bill_date: billDate,
@@ -1006,6 +1041,12 @@ export function NewBill() {
         paid_amount: String(paid || 0),
         lines: linesPayload,
       };
+      if (branchId) {
+        payload["branch"] = Number(branchId);
+      } else if (branchesList.length > 1 && stage === "Posted") {
+        toast.error("Please select a branch/warehouse before posting the bill");
+        return;
+      }
 
       const res = await api.post<any>("/purchases/bills/", payload);
       toast.success(`Purchase bill ${res?.code || ""} created successfully`);
@@ -1042,13 +1083,23 @@ export function NewBill() {
       />
       <Steps steps={billSteps} current={step} />
       <Panel title="Supplier & bill">
-        <div className="grid gap-4 md:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-5">
           <Field label="Supplier" required>
             <Select value={supplierId} onValueChange={setSupplierId} disabled={step > 0}>
               <SelectTrigger><SelectValue placeholder="Select supplier" /></SelectTrigger>
               <SelectContent>
                 {suppliersList.map((s) => (
                   <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Branch / Warehouse" required={branchesList.length > 1}>
+            <Select value={branchId} onValueChange={setBranchId} disabled={step > 0 || branchesList.length === 0}>
+              <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
+              <SelectContent>
+                {branchesList.map((b) => (
+                  <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -1151,12 +1202,15 @@ export function AiDocuments() {
   const [reject, setReject] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [documentId, setDocumentId] = useState<number | null>(null);
+  const [extractionWarning, setExtractionWarning] = useState<string | null>(null);
   const [postedResult, setPostedResult] = useState<{ code: string; stage: string; glEntry?: string | undefined } | null>(null);
   const ref = useRef<HTMLInputElement>(null);
 
   // Real backend dependencies
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
+  const [branchId, setBranchId] = useState<string>("");
   const [loadingDeps, setLoadingDeps] = useState(true);
 
   // Extracted header fields
@@ -1204,10 +1258,18 @@ export function AiDocuments() {
           tax: Number(i.default_tax_rate) || 18,
         }));
       }).catch(() => []),
-    ]).then(([sups, itms]) => {
+      api.get<any>("/branches/?active_only=true").then((res: any) => (Array.isArray(res) ? res : res?.results || [])).catch(() => []),
+    ]).then(([sups, itms, branches]) => {
       if (!active) return;
       setSuppliersList(sups);
       setCatalogItems(itms);
+      setBranchesList(branches);
+      const userBranchId = getStoredUser()?.branch_id;
+      if (userBranchId && branches.some((b: any) => String(b.id) === String(userBranchId))) {
+        setBranchId(String(userBranchId));
+      } else if (branches.length > 0) {
+        setBranchId(String(branches[0].id));
+      }
       setLoadingDeps(false);
     });
     return () => {
@@ -1238,98 +1300,50 @@ export function AiDocuments() {
 
   const processExtraction = async (f?: File) => {
     setPhase("uploading");
+    setExtractionWarning(null);
     setProgress(15);
     const progTimer = setInterval(() => {
       setProgress((p) => (p < 85 ? p + 14 : p));
     }, 140);
 
     try {
-      let res: any;
-      try {
-        const formData = new FormData();
-        if (f) {
-          formData.append("file", f);
-        }
-        res = await purchasesApi.extractBill(formData);
-      } catch (apiErr: any) {
-        if (!f) {
-          res = {
-            success: true,
-            supplier: {
-              id: suppliersList[0]?.id || 1,
-              name: suppliersList[0]?.name || "Apex Materials Pvt Ltd",
-              gstin: suppliersList[0]?.gstin || "32AAECM1234F1Z5",
-              confidence: 96,
-            },
-            invoice_number: {
-              value: `INV/2026/${Math.floor(1000 + Math.random() * 9000)}`,
-              confidence: 95,
-            },
-            bill_date: {
-              value: new Date().toISOString().split("T")[0],
-              confidence: 94,
-            },
-            due_date: {
-              value: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
-              confidence: 91,
-            },
-            place_of_supply: {
-              value: "Kerala (32)",
-              confidence: 92,
-            },
-            lines: (catalogItems.length > 0 ? catalogItems : [
-              { id: 1, code: "RM-PVC-A4", name: "PVC Substrate A4 Sheet", purchase: 1850, tax: 18 },
-              { id: 2, code: "RM-RIB-YMC", name: "YMCKO Color Ribbon 300 Prints", purchase: 3450, tax: 18 },
-              { id: 3, code: "CN-CLN-KIT", name: "Cleaning Card Kit", purchase: 1450, tax: 18 },
-            ]).slice(0, 3).map((item: any) => ({
-              item_id: item.id,
-              item_code: item.code,
-              item_name: item.name,
-              quantity: 10,
-              unit_price: item.purchase || 1200,
-              discount_percentage: 0,
-              tax_rate: item.tax || 18,
-              confidence: 94,
-            })),
-          };
-        } else {
-          throw apiErr;
-        }
+      const formData = new FormData();
+      if (f) {
+        formData.append("file", f);
       }
+      const res = await purchasesApi.extractBill(formData);
 
       clearInterval(progTimer);
       setProgress(100);
+      setExtractionWarning(res.extraction_warning || null);
 
-      // Populate extracted supplier
       if (res.supplier?.id) {
         setSupplierId(String(res.supplier.id));
         setSupplierName(res.supplier.name);
         setSupplierGstin(res.supplier.gstin);
-      } else if (suppliersList.length > 0) {
-        setSupplierId(String(suppliersList[0].id));
-        setSupplierName(suppliersList[0].name);
-        setSupplierGstin(suppliersList[0].gstin);
       } else {
-        setSupplierName(res.supplier?.name || "General Supplier");
-        setSupplierGstin(res.supplier?.gstin || "32AAAAA0000A1Z5");
+        setSupplierId("");
+        setSupplierName(res.supplier?.name || "");
+        setSupplierGstin(res.supplier?.gstin || "");
+        setEditing(true);
       }
-      setSupplierConf(res.supplier?.confidence || 90);
+      setSupplierConf(res.supplier?.confidence ?? 0);
 
       setInvoiceNumber(res.invoice_number?.value || "");
-      setInvConf(res.invoice_number?.confidence || 95);
+      setInvConf(res.invoice_number?.confidence ?? 0);
 
-      setBillDate(res.bill_date?.value || new Date().toISOString().split("T")[0]);
-      setDateConf(res.bill_date?.confidence || 94);
+      setBillDate(res.bill_date?.value || new Date().toISOString().slice(0, 10));
+      setDateConf(res.bill_date?.confidence ?? 0);
 
       setDueDate(res.due_date?.value || "");
-      setDueConf(res.due_date?.confidence || 90);
+      setDueConf(res.due_date?.confidence ?? 0);
 
       setPlaceOfSupply(res.place_of_supply?.value || "Kerala (32)");
-      setPosConf(res.place_of_supply?.confidence || 91);
+      setPosConf(res.place_of_supply?.confidence ?? 0);
 
       setDocumentId(res.document_id);
       if (res.document_url && !previewUrl) {
-        setPreviewUrl(res.document_url);
+        setPreviewUrl(resolveMediaUrl(res.document_url));
       }
 
       if (res.lines && res.lines.length > 0) {
@@ -1345,32 +1359,9 @@ export function AiDocuments() {
             conf: l.confidence || 90,
           }))
         );
-      } else if (catalogItems.length > 0) {
-        setLines([
-          {
-            itemId: catalogItems[0].id,
-            code: catalogItems[0].code,
-            name: catalogItems[0].name,
-            qty: 10,
-            rate: catalogItems[0].purchase || 1200,
-            discount: 0,
-            tax: catalogItems[0].tax || 18,
-            conf: 92,
-          },
-        ]);
       } else {
-        setLines([
-          {
-            itemId: null,
-            code: "RM-GEN",
-            name: "Standard Procurement Consumable",
-            qty: 10,
-            rate: 1450,
-            discount: 0,
-            tax: 18,
-            conf: 88,
-          },
-        ]);
+        setLines([]);
+        setEditing(true);
       }
 
       setTimeout(() => {
@@ -1532,7 +1523,7 @@ export function AiDocuments() {
       const isPost = targetStage === "Posted" || targetStage === "Confirmed";
       const billStage = isPost ? "Draft" : targetStage;
 
-      const payload = {
+      const payload: Record<string, any> = {
         supplier: targetSupId,
         supplier_bill_no: invoiceNumber.trim(),
         bill_date: billDate || new Date().toISOString().split("T")[0],
@@ -1542,6 +1533,12 @@ export function AiDocuments() {
         notes: `AI processed from ${file?.name || "purchase invoice"}. Place of Supply: ${placeOfSupply}`,
         lines: linesPayload,
       };
+      if (branchId) {
+        payload["branch"] = Number(branchId);
+      } else if (branchesList.length > 1 && isPost) {
+        toast.error("Please select a branch/warehouse before posting the bill");
+        return;
+      }
 
       const res = await api.post<any>("/purchases/bills/", payload);
       const billId = res.id;
@@ -1685,11 +1682,26 @@ export function AiDocuments() {
             description={`${file?.name || "Invoice document"} · ${file?.size || "PDF"}`}
             className="xl:col-span-2"
             actions={
-              previewUrl ? (
+              documentId ? (
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => window.open(previewUrl, "_blank")}
+                  onClick={() =>
+                    void downloadAuthedFile(
+                      `/documents/${documentId}/download/`,
+                      file?.name || "supplier_bill",
+                      "Downloading uploaded bill...",
+                    )
+                  }
+                  title="Download uploaded document"
+                >
+                  <ExternalLink className="size-4" />
+                </Button>
+              ) : previewUrl ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => window.open(resolveMediaUrl(previewUrl) || previewUrl, "_blank", "noopener,noreferrer")}
                   title="Open document in new tab"
                 >
                   <ExternalLink className="size-4" />
@@ -1751,6 +1763,12 @@ export function AiDocuments() {
 
           {/* Right Column: Extracted Metadata & Line Items */}
           <div className="space-y-4 xl:col-span-3">
+            {extractionWarning && phase === "review" && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <p>{extractionWarning}</p>
+              </div>
+            )}
             {lowCount > 0 && phase === "review" && (
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -1925,6 +1943,23 @@ export function AiDocuments() {
                     <p className="text-sm font-medium text-foreground">{dueDate || "—"}</p>
                   )}
                 </div>
+
+                {/* Branch / Warehouse */}
+                {branchesList.length > 0 ? (
+                  <div className="space-y-1 sm:col-span-2">
+                    <span className="text-xs font-medium text-muted-foreground">Branch / Warehouse</span>
+                    <Select value={branchId} onValueChange={setBranchId}>
+                      <SelectTrigger className="h-8">
+                        <SelectValue placeholder="Select receiving branch" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {branchesList.map((b) => (
+                          <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </div>
             </Panel>
 
@@ -2317,7 +2352,7 @@ export function PurchaseReturns() {
       <SectionHeader
         title="Purchase returns"
         description="Materials returned to suppliers with debit notes."
-        actions={<ExportButtons />}
+        actions={<ExportButtons exportEndpoint="/purchases/returns/export/" filenamePrefix="purchase_returns" moduleName="Purchase" />}
       />
       {error ? (
         <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-center">
@@ -2403,11 +2438,14 @@ export function SupplierPayments() {
   const [bills, setBills] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [voidTarget, setVoidTarget] = useState<{ backendId: number; bill: string; supplier: string; amount: number } | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voiding, setVoiding] = useState(false);
 
   const fetchPaymentsData = () => {
     setLoading(true);
     setError(null);
-    api.get<any>("/purchases/bills/")
+    api.get<any>("/purchases/bills/?page_size=100")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         setBills(list);
@@ -2476,11 +2514,10 @@ export function SupplierPayments() {
         return false;
       }
 
-      const currentPaid = Number(targetBill.paid_amount) || 0;
-      const newPaidAmount = currentPaid + payAmt;
-
-      await api.patch(`/purchases/bills/${targetBill.id}/`, {
-        paid_amount: String(newPaidAmount),
+      await api.post(`/purchases/bills/${targetBill.id}/record-payment/`, {
+        amount: String(payAmt),
+        payment_mode: data["Mode"] || "Bank Transfer",
+        reference_number: data["Reference"] || "",
       });
 
       try {
@@ -2512,7 +2549,7 @@ export function SupplierPayments() {
 
   return (
     <>
-      <SectionHeader title="Supplier payments" description="Payments made against purchase bills." actions={<ExportButtons />} />
+      <SectionHeader title="Supplier payments" description="Payments made against purchase bills." actions={<ExportButtons exportEndpoint="/purchases/bills/export/" filenamePrefix="supplier_payments" moduleName="Purchase" />} />
       <div className="grid gap-3 sm:grid-cols-3">
         <KpiCard label="Paid to suppliers" value={inr(totalPaid)} hint="Verified settled payments" />
         <KpiCard label="Outstanding payable" value={inr(totalOutstanding)} tone="down" hint="Pending vendor clearance" />
@@ -2560,6 +2597,14 @@ export function SupplierPayments() {
                 } catch (err: any) {
                   toast.error(err?.message || "Failed to dispatch remittance advice");
                 }
+              },
+            },
+            {
+              label: "Void payment",
+              icon: <RotateCcw className="size-4" />,
+              onClick: (p) => {
+                setVoidReason("");
+                setVoidTarget({ backendId: p.backendId, bill: p.bill, supplier: p.supplier, amount: p.amount });
               },
             },
           ]}
@@ -2624,6 +2669,50 @@ export function SupplierPayments() {
           onSave={handleRecordPayment}
         />
       )}
+      <AlertDialog open={!!voidTarget} onOpenChange={(o) => { if (!o && !voiding) setVoidTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Void supplier payment for {voidTarget?.bill}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This creates a reversing journal entry in the General Ledger and restores the unpaid balance on {voidTarget?.bill} ({voidTarget?.supplier}).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground/80">Reason for voiding</label>
+            <Input
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="e.g. Wrong amount entered or payment bounced"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={voiding}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={voiding}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!voidTarget) return;
+                setVoiding(true);
+                try {
+                  const res = await api.post<any>(`/purchases/bills/${voidTarget.backendId}/void-payment/`, {
+                    reason: voidReason.trim() || "Supplier payment voided",
+                  });
+                  toast.success(`Payment voided via reversal ${res?.reversal_entry || "journal entry"}`);
+                  setVoidTarget(null);
+                  fetchPaymentsData();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to void supplier payment");
+                } finally {
+                  setVoiding(false);
+                }
+              }}
+            >
+              {voiding ? "Voiding..." : "Confirm void payment"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type * as LeafletType from "leaflet";
 import { Navigation, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { escapeHtml } from "@/lib/format";
 import { type Place } from "@/data/hr";
 import { getDrivingRoute, getMultiStopRoute } from "@/lib/osrm";
 
@@ -95,7 +96,7 @@ export function LeafletRouteMap({
     });
 
     const startMarker = L.marker([from.lat, from.lng], { icon: startIcon })
-      .bindPopup(`<b>Start</b>: ${from.name}`)
+      .bindPopup(`<b>Start</b>: ${escapeHtml(from.name)}`)
       .addTo(layers);
 
     const boundsPoints: [number, number][] = [[from.lat, from.lng]];
@@ -109,7 +110,7 @@ export function LeafletRouteMap({
         iconAnchor: [12, 12],
       });
       L.marker([v.lat, v.lng], { icon: viaIcon })
-        .bindPopup(`<b>Stop ${idx + 1}</b>: ${v.name}`)
+        .bindPopup(`<b>Stop ${idx + 1}</b>: ${escapeHtml(v.name)}`)
         .addTo(layers);
       boundsPoints.push([v.lat, v.lng]);
     });
@@ -124,7 +125,7 @@ export function LeafletRouteMap({
       });
 
       L.marker([to.lat, to.lng], { icon: endIcon })
-        .bindPopup(`<b>Destination</b>: ${to.name}`)
+        .bindPopup(`<b>Destination</b>: ${escapeHtml(to.name)}`)
         .addTo(layers);
       boundsPoints.push([to.lat, to.lng]);
 

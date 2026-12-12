@@ -495,22 +495,25 @@ export function ManufacturingReports() {
 
   const fetchManufacturing = () => {
     Promise.all([
-      api.get<any>("/manufacturing/orders/").catch(() => null),
-      api.get<any>("/catalog/boms/").catch(() => null),
-    ]).then(([ordersRes, bomsRes]) => {
+      api.get<any>("/manufacturing/orders/?page_size=100").catch(() => null),
+      api.get<any>("/catalog/boms/?page_size=100").catch(() => null),
+      api.get<any>("/catalog/items/?page_size=100").catch(() => null),
+    ]).then(([ordersRes, bomsRes, itemsRes]) => {
       const oList = Array.isArray(ordersRes) ? ordersRes : (ordersRes?.results ?? []);
       const bList = Array.isArray(bomsRes) ? bomsRes : (bomsRes?.results ?? []);
+      const iList = Array.isArray(itemsRes) ? itemsRes : (itemsRes?.results ?? []);
+      const priceMap = new Map<number, number>(iList.map((it: any) => [Number(it.id), Number(it.purchase_price) || 0]));
 
       if (oList.length > 0) {
         const liveOrders: Row[] = oList.map((p: any) => ({
           id: p.code || `PRD-${p.id}`,
           iso: p.order_date || p.created_at?.slice(0, 10),
           date: p.order_date || p.created_at?.slice(0, 10),
-          product: p.item_name || p.product || "ID Card Production",
-          customer: p.customer_name || "Internal Stock",
-          planned: Number(p.planned_quantity || p.planned || 0),
-          produced: Number(p.produced_quantity || p.produced || 0),
-          wastage: Number(p.wastage_quantity || p.wastage || 0),
+          product: p.product_name || p.product_code || "ID Card Production",
+          customer: p.customer_name || p.purpose_notes || "Internal Stock",
+          planned: Number(p.planned_quantity || 0),
+          produced: Number(p.produced_quantity || 0),
+          wastage: Number(p.wastage_quantity || 0),
           wastagePct: p.planned_quantity ? (Number(p.wastage_quantity || 0) / Number(p.planned_quantity)) * 100 : 0,
           assigned: p.assigned_to_name || "Production Line",
           status: p.status || "Completed",
@@ -521,12 +524,17 @@ export function ManufacturingReports() {
       if (bList.length > 0) {
         const liveBoms: Row[] = bList.map((b: any) => {
           const lines = Array.isArray(b.lines) ? b.lines : [];
-          const material = Math.round(lines.reduce((s: number, l: any) => s + (Number(l.quantity) * Number(l.unit_cost || 5)), 0));
-          const output = Number(b.output_quantity) || 100;
-          const labour = Number(b.labour_cost) || 200;
+          const material = Math.round(
+            lines.reduce((s: number, l: any) => {
+              const unitCost = priceMap.get(Number(l.component_item)) ?? 0;
+              return s + Number(l.quantity) * unitCost * (1 + (Number(l.wastage_percentage) || 0) / 100);
+            }, 0),
+          );
+          const output = Number(b.output_quantity) || 1;
+          const labour = Number(b.labour_cost) || 0;
           return {
             id: b.code || `BOM-${b.id}`,
-            product: b.item_name || b.name,
+            product: b.finished_good_name || b.finished_good_code || "Finished Good",
             output,
             material,
             labour,

@@ -8,6 +8,7 @@ interface LiveCameraCaptureProps {
   onCancel?: () => void;
   className?: string;
   initialCaptured?: string | null;
+  autoStart?: boolean;
 }
 
 export function LiveCameraCapture({
@@ -15,12 +16,14 @@ export function LiveCameraCapture({
   onCancel,
   className = "",
   initialCaptured = null,
+  autoStart = true,
 }: LiveCameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const [capturedImage, setCapturedImage] = useState<string | null>(initialCaptured);
-  const [isStarting, setIsStarting] = useState(true);
+  const [cameraEnabled, setCameraEnabled] = useState(Boolean(autoStart));
+  const [isStarting, setIsStarting] = useState(Boolean(autoStart));
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
 
@@ -74,13 +77,15 @@ export function LiveCameraCapture({
   };
 
   useEffect(() => {
-    if (!capturedImage) {
+    if (cameraEnabled && !capturedImage) {
       startCamera(facingMode);
+    } else {
+      stopStream();
     }
     return () => {
       stopStream();
     };
-  }, [facingMode, capturedImage]);
+  }, [facingMode, capturedImage, cameraEnabled]);
 
   const handleCapture = () => {
     const video = videoRef.current;
@@ -108,6 +113,7 @@ export function LiveCameraCapture({
 
   const handleRetake = () => {
     setCapturedImage(null);
+    setCameraEnabled(true);
     startCamera(facingMode);
   };
 
@@ -115,6 +121,19 @@ export function LiveCameraCapture({
     const next = facingMode === "user" ? "environment" : "user";
     setFacingMode(next);
   };
+
+  if (!cameraEnabled && !capturedImage) {
+    return (
+      <div className={`flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center ${className}`}>
+        <p className="text-xs text-muted-foreground mb-2.5">
+          Selfie is optional inside office geofence. Open camera only if needed.
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setCameraEnabled(true)}>
+          <Camera className="mr-2 size-4" /> Open Camera (Optional Selfie)
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className={`flex flex-col space-y-3 ${className}`}>
@@ -204,6 +223,18 @@ export function LiveCameraCapture({
             onClick={handleCapture}
           >
             <Camera className="mr-2 size-4" /> Capture Selfie
+          </Button>
+        )}
+        {!autoStart && !capturedImage && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              stopStream();
+              setCameraEnabled(false);
+            }}
+          >
+            Close Camera
           </Button>
         )}
         {onCancel && (

@@ -54,11 +54,6 @@ function durationLabel(record?: SelfRecord) {
   return `${String(Math.floor(elapsed / 60)).padStart(2, "0")}h ${String(elapsed % 60).padStart(2, "0")}m`;
 }
 
-function mockRecord(status: "working" | "complete", office: string): SelfRecord {
-  const today = dayOffset(0);
-  return { id: "ATT-901", emp: currentUser.name, date: today.label, iso: today.iso, checkIn: status === "working" ? "09:24" : "09:18", checkOut: status === "working" ? "—" : "18:02", place: office, loc: "Verified", status: "Present" };
-}
-
 export function DashboardAttendanceWidget() {
   const history = useStoreValue(selfHistoryStore);
   const offices = useStoreValue(officesStore);
@@ -146,17 +141,6 @@ export function DashboardAttendanceWidget() {
   const state = demoState === "appeal" ? "appeal" : todayRecord?.status === "Appeal pending" ? "appeal" : !todayRecord ? "not-in" : todayRecord.checkOut === "—" ? "working" : "complete";
   const duration = useMemo(() => durationLabel(todayRecord), [todayRecord, now]);
 
-  const selectDemoState = (next: string) => {
-    if (!next || !office) return;
-    const selected = next as DemoState;
-    setDemoState(selected);
-    setConfirmOpen(false);
-    selfHistoryStore.set((records) => {
-      const previous = records.filter((record) => !(record.iso === today.iso && (record.emp === userName || record.emp === currentUser.name)));
-      return selected === "working" ? [mockRecord("working", office.name), ...previous] : selected === "complete" ? [mockRecord("complete", office.name), ...previous] : previous;
-    });
-  };
-
   const navigate = useNavigate();
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [distMeters, setDistMeters] = useState<number | null>(null);
@@ -212,20 +196,6 @@ export function DashboardAttendanceWidget() {
       setCoords({ lat: targetBranch.latitude, lng: targetBranch.longitude });
       setLocationCheck("failed");
     }
-  };
-
-  const simulateInsideOffice = () => {
-    const targetBranch = activeBranch ?? {
-      id: 1,
-      name: office?.name ?? "Calicut HQ",
-      latitude: office?.lat ?? 11.2588,
-      longitude: office?.lng ?? 75.7804,
-      radius: office?.radius ?? 150,
-    };
-    setCoords({ lat: targetBranch.latitude, lng: targetBranch.longitude });
-    setDistMeters(15);
-    setLocationCheck("verified");
-    toast.info(`Simulating coordinates inside ${targetBranch.name} for testing.`);
   };
 
   const confirmAttendance = async () => {
@@ -367,27 +337,18 @@ export function DashboardAttendanceWidget() {
             ) : locationCheck === "verified" ? (
               <LocationState good icon={<CheckCircle2 className="size-5" />} title="Location Verified" detail={`${activeBranch?.name ?? office?.name} · Verified GPS · Allowed radius ${activeBranch?.radius ?? office?.radius} m`} />
             ) : (
-              <div className="space-y-2">
-                <LocationState
-                  bad
-                  icon={<MapPinOff className="size-5" />}
-                  title="Outside Office Geofence"
-                  detail={`You are ${dynamicDistance}. Direct attendance punch is restricted to office premises.`}
-                />
-                <button
-                  type="button"
-                  onClick={simulateInsideOffice}
-                  className="text-xs text-primary hover:underline font-medium inline-block pl-1 cursor-pointer"
-                >
-                  📍 Developer Mode: Simulate Inside {activeBranch?.name ?? office?.name ?? "Office"}
-                </button>
-              </div>
+              <LocationState
+                bad
+                icon={<MapPinOff className="size-5" />}
+                title="Outside Office Geofence"
+                detail={`You are ${dynamicDistance}. Direct attendance punch is restricted to office premises.`}
+              />
             )}
 
             {action === "Check-in" && (
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-foreground">Facial Selfie Verification <span className="text-muted-foreground font-normal">(Optional inside office)</span></label>
-                <LiveCameraCapture onCapture={setSelfie} initialCaptured={selfie} />
+                <LiveCameraCapture onCapture={setSelfie} initialCaptured={selfie} autoStart={false} />
               </div>
             )}
           </div>

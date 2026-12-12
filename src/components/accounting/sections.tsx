@@ -17,6 +17,7 @@ import {
 } from "@/data/finance";
 import { companyConfig as company } from "@/config/company";
 import { api } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const lakh = (n: number) => `₹${(n / 100000).toFixed(2)} L`;
@@ -44,7 +45,7 @@ export function AccountsOverview() {
           id: String(b.id),
           bank: b.bank_name || b.name,
           type: b.account_type || "Current",
-          accNo: b.account_number ? `···· ${b.account_number.slice(-4)}` : "—",
+          accNo: b.account_number_masked || (b.account_number ? `···· ${b.account_number.slice(-4)}` : "—"),
           ifsc: b.ifsc_code || "—",
           branch: b.branch_name || "Main",
           balance: Number(b.balance ?? 0),
@@ -108,7 +109,30 @@ export function AccountsOverview() {
   ];
   return (
     <>
-      <SectionHeader title="Accounts overview" description={`Financial position of ${company.name} · ${company.fy} to date`} actions={<ExportButtons />} />
+      <SectionHeader
+        title="Accounts overview"
+        description={`Financial position of ${company.name} · ${company.fy} to date`}
+        actions={
+          <ExportButtons
+            moduleName="Accounting"
+            filenamePrefix="accounts_overview"
+            getTabularData={() => ({
+              title: "Accounts Overview",
+              subtitle: `${company.name} · ${company.fy}`,
+              headers: ["Metric", "Amount (INR)"],
+              rows: [
+                ["Cash in hand", cash],
+                ["Bank balance", bank],
+                ["Receivables", receivables],
+                ["Payables", payables],
+                ["Total Income", inc],
+                ["Total Expenses", exp],
+                ["Net profit (YTD)", inc - exp],
+              ],
+            })}
+          />
+        }
+      />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <KpiCard label="Cash in hand" value={inr(cash)} hint={`${cashList.length} cash account(s)`} />
         <KpiCard label="Bank balance" value={inr(bank)} hint={`${bankList.length} bank account(s)`} />
@@ -352,7 +376,7 @@ export function ChartOfAccounts() {
   ];
   return (
     <>
-      <SectionHeader title="Chart of accounts" description="Account hierarchy grouped by Assets, Liabilities, Equity, Income and Expenses." actions={<ExportButtons />} />
+      <SectionHeader title="Chart of accounts" description="Account hierarchy grouped by Assets, Liabilities, Equity, Income and Expenses." actions={<ExportButtons exportEndpoint="/finance/accounts/export/" filenamePrefix="chart_of_accounts" moduleName="Accounting" />} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex-wrap">
           {["All", "Assets", "Liabilities", "Equity", "Income", "Expenses"].map((t) => <TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
@@ -567,6 +591,7 @@ export function JournalEntries() {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         const mapped: Journal[] = list.map((j: any) => ({
           id: j.entry_number || `JV-${j.id}`,
+          backendId: j.id,
           date: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           iso: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           ref: j.reference_number || "—",
@@ -674,7 +699,7 @@ export function JournalEntries() {
   ];
   return (
     <>
-      <SectionHeader title="Journal entries" description="Double-entry vouchers with debit and credit lines." actions={<ExportButtons />} />
+      <SectionHeader title="Journal entries" description="Double-entry vouchers with debit and credit lines." actions={<ExportButtons exportEndpoint="/finance/journal-entries/export/" filenamePrefix="journal_entries" moduleName="Accounting" />} />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Total vouchers" value={String(totalCount)} />
         <KpiCard label="Posted value (page)" value={inr(sum(entryRows.filter((j) => j.status === "Posted"), (j) => j.amount))} />
@@ -687,11 +712,26 @@ export function JournalEntries() {
         getId={(j) => j.id}
         entity="journal entry"
         removeLabel="Void"
+        onDelete={async (j: any) => {
+          const targetId = j.backendId || j.id;
+          await api.post(`/finance/journal-entries/${targetId}/reverse/`, {});
+          loadJournalEntries(page, searchQuery, statusFilter, pageSize);
+        }}
         searchPlaceholder="Search entry, reference or account"
         filters={[{ label: "Status", get: (j) => j.status, options: ["Draft", "Posted", "Void"] }]}
         createLabel="New journal entry"
         form={(j) => <JournalForm j={j} accountOptions={accountOptions} />}
         onSave={handleSave}
+        extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (j: any) => {
+              const targetId = j.backendId || j.id;
+              void downloadAuthedFile(`/finance/journal-entries/${targetId}/pdf/`, `${j.id}.pdf`, `Downloading ${j.id} PDF...`);
+            },
+          },
+        ]}
         detail={(j) => (
           <div className="space-y-4">
             <DetailGrid items={[["Date", j.date], ["Reference", j.ref], ["Description", j.description], ["Status", <StatusBadge key="s" status={j.status} />], ["Notes", j.notes || "—"], ["Attachments", `${j.attachments} file(s)`]]} />
@@ -765,7 +805,7 @@ export function CashBank() {
           id: String(b.id),
           bank: b.bank_name || b.name,
           type: b.account_type || "Current",
-          accNo: b.account_number ? `···· ${b.account_number.slice(-4)}` : "—",
+          accNo: b.account_number_masked || (b.account_number ? `···· ${b.account_number.slice(-4)}` : "—"),
           ifsc: b.ifsc_code || "—",
           branch: b.branch_name || "Main",
           balance: Number(b.balance ?? 0),
@@ -925,7 +965,7 @@ export function CashBank() {
           />
         </TabsContent>
         <TabsContent value="transfers" className="mt-4">
-          <DataTable<Transfer> rows={transferRows} getId={(t) => t.id} entity="transfer" removeLabel="Void"
+          <DataTable<Transfer> rows={transferRows} getId={(t) => t.id} entity="transfer" removeLabel={null}
             search={(t) => `${t.id} ${t.from} ${t.to}`} filters={[{ label: "Status", get: (t) => t.status }]}
             createLabel="New transfer"
             onSave={handleTransferSave}
@@ -979,6 +1019,7 @@ export function CashBank() {
 // ---------------- Receipts / Payments / Expenses / Income ----------------
 type Receipt = {
   id: string;
+  backendId?: number;
   date: string;
   iso: string;
   party: string;
@@ -1006,6 +1047,7 @@ export function Receipts() {
         const list = Array.isArray(payRes.value) ? payRes.value : (payRes.value?.results ?? []);
         const mapped: Receipt[] = list.map((p: any) => ({
           id: p.payment_number || `REC-${p.id}`,
+          backendId: p.id,
           date: p.payment_date || new Date().toISOString().slice(0, 10),
           iso: p.payment_date || new Date().toISOString().slice(0, 10),
           party: p.customer_name || p.customer?.name || "Customer",
@@ -1066,6 +1108,11 @@ export function Receipts() {
         <KpiCard label="Total receipts" value={String(receiptRows.length)} />
       </div>
       <DataTable<Receipt> rows={receiptRows} getId={(r) => r.id} entity="receipt" removeLabel="Void"
+        onDelete={async (r) => {
+          const targetId = r.backendId || r.id;
+          await api.post(`/sales/payments/${targetId}/void/`, { reason: "Receipt voided from UI" });
+          fetchReceipts();
+        }}
         search={(r) => `${r.id} ${r.party} ${r.ref} ${r.against}`} searchPlaceholder="Search receipt, customer or UTR"
         filters={[{ label: "Modes", get: (r) => r.mode }, { label: "Status", get: (r) => r.status }]}
         createLabel="New receipt"
@@ -1208,7 +1255,7 @@ export function Payments() {
         <KpiCard label="Salary & tax" value={inr(by("Salary") + by("Tax"))} />
         <KpiCard label="Pending approval" value={String(paymentRows.filter((p) => p.status === "Pending").length)} tone="down" hint="Needs sign-off" />
       </div>
-      <DataTable<Payment> rows={paymentRows} getId={(p) => p.id} entity="payment" removeLabel="Void"
+      <DataTable<Payment> rows={paymentRows} getId={(p) => p.id} entity="payment" removeLabel={null}
         search={(p) => `${p.id} ${p.party} ${p.ref}`} searchPlaceholder="Search payment, payee or UTR"
         filters={[{ label: "Categories", get: (p) => p.category }, { label: "Status", get: (p) => p.status }]}
         createLabel="New payment"
@@ -1831,7 +1878,7 @@ export function TrialBalance() {
   return (
     <>
       <SectionHeader title="Trial balance" description={`Live Chart of Accounts trial balance · ${company.name}`} />
-      <ReportToolbar onSearch={setQ} />
+      <ReportToolbar onSearch={setQ} moduleName="Accounting" filenamePrefix="trial_balance" />
       <Panel bodyClassName="p-0">
         {rows.length === 0 ? (
           <div className="p-8">
@@ -1956,7 +2003,23 @@ export function ProfitLoss() {
   return (
     <>
       <SectionHeader title="Profit & loss" description={`Revenue, cost of goods, operating expenses and net profit · ${company.name}`} />
-      <ReportToolbar />
+      <ReportToolbar
+        moduleName="Accounting"
+        filenamePrefix="profit_and_loss"
+        getTabularData={() => ({
+          title: "Statement of Profit & Loss",
+          subtitle: `${company.name} · FY ${company.fy}`,
+          headers: ["Section", "Account", "Amount (INR)"],
+          rows: [
+            ...(revAccounts.length ? revAccounts : [["Operating Revenue", 0] as [string, number]]).map(([k, v]) => ["Revenue", k, v]),
+            ...(costAccounts.length ? costAccounts : [["Cost of Sales", 0] as [string, number]]).map(([k, v]) => ["Cost of Goods Sold", k, v]),
+            ["Summary", "Gross Profit", gross],
+            ...(opexAccounts.length ? opexAccounts : [["General & Administrative", 0] as [string, number]]).map(([k, v]) => ["Operating Expenses", k, v]),
+            ["Summary", "Profit Before Tax", pbt],
+          ],
+          totals: ["", "Net Profit", netProfit],
+        })}
+      />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Revenue" value={lakh(rev)} />
         <KpiCard label="Gross profit" value={lakh(gross)} hint={rev > 0 ? `${((gross / rev) * 100).toFixed(1)}% margin` : "0% margin"} tone="up" />
@@ -2023,7 +2086,26 @@ export function BalanceSheet() {
   return (
     <>
       <SectionHeader title="Balance sheet" description={`Assets, liabilities and equity · ${company.name}`} />
-      <ReportToolbar />
+      <ReportToolbar
+        moduleName="Accounting"
+        filenamePrefix="balance_sheet"
+        getTabularData={() => ({
+          title: "Balance Sheet",
+          subtitle: `${company.name} · FY ${company.fy}`,
+          headers: ["Category", "Account", "Amount (INR)"],
+          rows: [
+            ...ca.map(([k, v]) => ["Current Assets", k, v]),
+            ...fa.map(([k, v]) => ["Fixed Assets", k, v]),
+            ...otherAssets.map(([k, v]) => ["Other Assets", k, v]),
+            ["Total", "Total Assets", totalAssets],
+            ...cl.map(([k, v]) => ["Current Liabilities", k, v]),
+            ...ll.map(([k, v]) => ["Long-Term Liabilities", k, v]),
+            ...otherLiab.map(([k, v]) => ["Other Liabilities", k, v]),
+            ...equityRows.map(([k, v]) => ["Equity & Capital", k, v]),
+          ],
+          totals: ["Total", "Total Liabilities & Equity", totalAssets],
+        })}
+      />
       <div className="grid gap-4 lg:grid-cols-2">
         <Statement>
           <p className="mb-4 text-base font-semibold">Assets</p>
@@ -2086,7 +2168,22 @@ export function CashFlowPage() {
   return (
     <>
       <SectionHeader title="Cash flow" description={`Indirect method · FY ${company.fy} · Live Data`} />
-      <ReportToolbar />
+      <ReportToolbar
+        moduleName="Accounting"
+        filenamePrefix="cash_flow"
+        getTabularData={() => ({
+          title: "Cash Flow Statement",
+          subtitle: `${company.name} · FY ${company.fy}`,
+          headers: ["Activity", "Particulars", "Amount (INR)"],
+          rows: [
+            ...opRows.map(([k, v]) => ["Operating", k, v]),
+            ...invRows.map(([k, v]) => ["Investing", k, v]),
+            ...finRows.map(([k, v]) => ["Financing", k, v]),
+            ["Summary", "Net change in cash & bank", netOp],
+          ],
+          totals: ["Summary", "Closing Cash & Bank", totalBankCash],
+        })}
+      />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Operating" value={inr(netOp)} tone={netOp >= 0 ? "up" : "down"} hint="Net cash from operations" />
         <KpiCard label="Investing" value={inr(0)} />

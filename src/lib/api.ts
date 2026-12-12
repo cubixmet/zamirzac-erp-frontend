@@ -21,6 +21,13 @@ const getApiBaseUrl = (): string => {
 
 export const API_BASE_URL = getApiBaseUrl();
 
+export const resolveMediaUrl = (url?: string | null): string | null => {
+  if (!url) return null;
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  const origin = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  return `${origin}${url.startsWith("/") ? url : `/${url}`}`;
+};
+
 const TOKEN_KEY = "zs_access_token";
 const REFRESH_KEY = "zs_refresh_token";
 const USER_KEY = "zs_auth_user";
@@ -206,10 +213,9 @@ export interface RequestOptions extends RequestInit {
 }
 
 /**
- * Core HTTP request handler with JWT injection, automatic token refresh,
- * and structured error normalization.
+ * Internal fetch helper handling base URL resolution, query params, JWT injection, and 401 refresh.
  */
-export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+async function performAuthedFetch(endpoint: string, options: RequestOptions = {}): Promise<Response> {
   const { params, skipAuth = false, headers: customHeaders, ...fetchOpts } = options;
 
   let url = endpoint.startsWith("http")
@@ -230,7 +236,6 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
   }
 
   const reqHeaders: Record<string, string> = {
-    "Accept": "application/json",
     ...(customHeaders as Record<string, string>),
   };
 
@@ -254,7 +259,6 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     headers: reqHeaders,
   });
 
-  // Handle 401 Unauthorized by attempting a token refresh
   if (res.status === 401 && !skipAuth && getRefreshToken()) {
     const newToken = await refreshAccessToken();
     if (newToken) {
@@ -266,7 +270,101 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     }
   }
 
-  // Handle 204 No Content
+  return res;
+}
+
+function parseErrorFromBody(body: unknown, status: number): ApiError {
+  let message = status === 401
+    ? "You are not signed in. Please log in to continue."
+    : `API request failed with status ${status}`;
+  let fieldErrors: Record<string, string | string[]> | undefined;
+
+  if (body && typeof body === "object") {
+    const errObj = body as Record<string, unknown>;
+    const errorPayload = (errObj["error"] && typeof errObj["error"] === "object")
+      ? (errObj["error"] as Record<string, unknown>)
+      : null;
+
+    if (typeof errObj["detail"] === "string") {
+      message = errObj["detail"];
+    } else if (typeof errObj["message"] === "string") {
+      message = errObj["message"];
+    } else if (typeof errObj["error"] === "string") {
+      message = errObj["error"];
+    } else if (errorPayload && typeof errorPayload["message"] === "string") {
+      message = errorPayload["message"] as string;
+    } else if (Array.isArray(errObj["non_field_errors"])) {
+      message = (errObj["non_field_errors"] as string[]).join(" ");
+    }
+
+    const detailsSource = (errorPayload?.["details"] && typeof errorPayload["details"] === "object" && !Array.isArray(errorPayload["details"]))
+      ? (errorPayload["details"] as Record<string, unknown>)
+      : errObj;
+
+    const formatErrorValue = (val: unknown): string => {
+      if (typeof val === "string") return val;
+      if (Array.isArray(val)) return val.map(formatErrorValue).filter(Boolean).join(" ");
+      if (typeof val === "object" && val !== null) {
+        return Object.entries(val as Record<string, unknown>)
+          .map(([subKey, subVal]) => `${subKey}: ${formatErrorValue(subVal)}`)
+          .join("; ");
+      }
+      return String(val);
+    };
+
+    const collected: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(detailsSource)) {
+      if (["success", "error", "code", "message", "detail"].includes(k)) continue;
+      const formatted = formatErrorValue(v);
+      if (formatted) collected[k] = formatted;
+    }
+
+    if (Object.keys(collected).length > 0) {
+      fieldErrors = collected;
+      const fieldSummaries = Object.entries(collected).map(([k, v]) => `${k}: ${v}`);
+      if (fieldSummaries.length > 0 && (!message || message.startsWith("Validation error on field") || message.startsWith("API request failed"))) {
+        message = fieldSummaries.join("; ");
+      }
+    }
+  }
+
+  return new ApiError(message, status, fieldErrors);
+}
+
+/**
+ * Fetch a binary response (PDF, XLSX, CSV, uploaded file) using authenticated JWT headers.
+ */
+export async function apiBlobRequest(endpoint: string, options: RequestOptions = {}): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await performAuthedFetch(endpoint, options);
+  if (!res.ok) {
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    throw parseErrorFromBody(body, res.status);
+  }
+  const cd = res.headers.get("content-disposition") || "";
+  const match = cd.match(/filename\*?=(?:UTF-8''|")?([^\";]+)/i);
+  const filename = match?.[1] ? decodeURIComponent(match[1].replace(/["']/g, "").trim()) : null;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+/**
+ * Core HTTP request handler with JWT injection, automatic token refresh,
+ * and structured error normalization.
+ */
+export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const res = await performAuthedFetch(endpoint, {
+    ...options,
+    headers: {
+      Accept: "application/json",
+      ...(options.headers as Record<string, string>),
+    },
+  });
+
   if (res.status === 204) {
     return null as T;
   }
@@ -288,68 +386,7 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
   }
 
   if (!res.ok) {
-    let message = res.status === 401
-      ? "You are not signed in. Please log in to continue."
-      : `API request failed with status ${res.status}`;
-    let fieldErrors: Record<string, string | string[]> | undefined;
-
-    if (body && typeof body === "object") {
-      const errObj = body as Record<string, unknown>;
-
-      // Check for wrapped error structure: { success: false, error: { code, message, details } }
-      const errorPayload = (errObj["error"] && typeof errObj["error"] === "object")
-        ? (errObj["error"] as Record<string, unknown>)
-        : null;
-
-      if (typeof errObj["detail"] === "string") {
-        message = errObj["detail"];
-      } else if (typeof errObj["message"] === "string") {
-        message = errObj["message"];
-      } else if (typeof errObj["error"] === "string") {
-        message = errObj["error"];
-      } else if (errorPayload && typeof errorPayload["message"] === "string") {
-        message = errorPayload["message"] as string;
-      } else if (Array.isArray(errObj["non_field_errors"])) {
-        message = (errObj["non_field_errors"] as string[]).join(" ");
-      }
-
-      // Collect field validation errors from error.details or root object
-      const detailsSource = (errorPayload?.["details"] && typeof errorPayload["details"] === "object" && !Array.isArray(errorPayload["details"]))
-        ? (errorPayload["details"] as Record<string, unknown>)
-        : errObj;
-
-      const formatErrorValue = (val: unknown): string => {
-        if (typeof val === "string") return val;
-        if (Array.isArray(val)) {
-          return val.map(formatErrorValue).filter(Boolean).join(" ");
-        }
-        if (typeof val === "object" && val !== null) {
-          return Object.entries(val as Record<string, unknown>)
-            .map(([subKey, subVal]) => `${subKey}: ${formatErrorValue(subVal)}`)
-            .join("; ");
-        }
-        return String(val);
-      };
-
-      const collected: Record<string, string | string[]> = {};
-      for (const [k, v] of Object.entries(detailsSource)) {
-        if (["success", "error", "code", "message", "detail"].includes(k)) continue;
-        const formatted = formatErrorValue(v);
-        if (formatted) {
-          collected[k] = formatted;
-        }
-      }
-
-      if (Object.keys(collected).length > 0) {
-        fieldErrors = collected;
-        const fieldSummaries = Object.entries(collected).map(([k, v]) => `${k}: ${v}`);
-        if (fieldSummaries.length > 0 && (!message || message.startsWith("Validation error on field") || message.startsWith("API request failed"))) {
-          message = fieldSummaries.join("; ");
-        }
-      }
-    }
-
-    throw new ApiError(message, res.status, fieldErrors);
+    throw parseErrorFromBody(body, res.status);
   }
 
   return body as T;
@@ -663,7 +700,36 @@ export interface ExtractedBillData {
   document_id: number | null;
   document_url: string | null;
   filename: string;
+  ocr_supported?: boolean;
+  extraction_warning?: string | null;
 }
+
+export const gstApi = {
+  sendEmail: async (payload: {
+    type?: string;
+    year?: number;
+    month?: number;
+    recipients?: string[];
+    subject?: string;
+    body?: string;
+  }): Promise<{
+    success: boolean;
+    period?: string;
+    report_type?: string;
+    recipients?: string[];
+    dispatched_to?: string[];
+    attachments?: string[];
+    message?: string;
+    error?: string;
+  }> => {
+    return api.post("/finance/gstr/send-email/", payload);
+  },
+  getEmailHistory: async (): Promise<
+    Array<{ id: string; record: string; description: string; by: string; at: string }>
+  > => {
+    return api.get("/finance/gstr/send-email/");
+  },
+};
 
 export const purchasesApi = {
   sendPurchaseOrder: async (id: number | string, email?: string): Promise<SendEmailResponse> => {
@@ -761,6 +827,7 @@ export interface BackendNotification {
   link: string;
   read: boolean;
   is_read?: boolean;
+  is_broadcast?: boolean;
   when: string;
   created_at?: string;
 }

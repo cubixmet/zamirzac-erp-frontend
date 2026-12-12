@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, MapPinOff, Navigation, Plus, RefreshCw, ShieldAlert, UserRound, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, MapPinOff, Navigation, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, UserRound, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
@@ -11,6 +11,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Field } from "@/components/sales/shared";
 import { currentUser } from "@/lib/user";
 import { dayOffset } from "@/data/finance";
@@ -90,6 +100,7 @@ function useSyncBranches() {
             id: String(b.id),
             name: b.name,
             address: b.address || `${b.city || "Kozhikode"}, Kerala`,
+            city: b.city || "",
             lat: Number(b.latitude) || 11.2588,
             lng: Number(b.longitude) || 75.7804,
             radius: Number(b.geofence_radius_meters) || 150,
@@ -447,7 +458,7 @@ export function MarkAttendance() {
                     <label className="text-xs font-semibold text-foreground">
                       Facial Selfie Verification <span className="text-muted-foreground font-normal">(Optional inside office)</span>
                     </label>
-                    <LiveCameraCapture onCapture={setSelfie} initialCaptured={selfie} />
+                    <LiveCameraCapture onCapture={setSelfie} initialCaptured={selfie} autoStart={false} />
                   </div>
                 )}
               </div>
@@ -1117,14 +1128,42 @@ export function AttendanceAppeals() {
 }
 
 // ---------------- Office locations (geofence config) ----------------
+const EMPTY_OFFICE_FORM = { name: "", address: "", city: "", radius: "150", latitude: "", longitude: "" };
+
 export function OfficeLocations() {
   useSyncBranches();
   const offices = useStoreValue(officesStore);
   const canEdit = useCan("Edit");
-  const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", address: "", radius: "150", latitude: "", longitude: "" });
+  const canDelete = useCan("Delete");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingOffice, setEditingOffice] = useState<Office | null>(null);
+  const [deletingOffice, setDeletingOffice] = useState<Office | null>(null);
+  const [form, setForm] = useState(EMPTY_OFFICE_FORM);
+  const [savingLocation, setSavingLocation] = useState(false);
+  const [deletingLocation, setDeletingLocation] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [locAccuracy, setLocAccuracy] = useState<number | null>(null);
+
+  const openAddModal = () => {
+    setEditingOffice(null);
+    setForm(EMPTY_OFFICE_FORM);
+    setLocAccuracy(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (o: Office) => {
+    setEditingOffice(o);
+    setForm({
+      name: o.name,
+      address: o.address === "—" ? "" : o.address,
+      city: o.city || "",
+      radius: String(o.radius),
+      latitude: String(o.lat),
+      longitude: String(o.lng),
+    });
+    setLocAccuracy(null);
+    setModalOpen(true);
+  };
 
   const handleGetLiveLocation = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -1159,19 +1198,19 @@ export function OfficeLocations() {
         if (!isNaN(Number(o.id))) {
           await api.patch(`/branches/${o.id}/`, { geofence_radius_meters: r });
         }
-      } catch (err) {
-        console.warn("Could not patch branch radius to backend:", err);
+        officesStore.set((l) => l.map((x) => (x.id === o.id ? { ...x, radius: r } : x)));
+        logAudit({
+          action: "Updated settings",
+          module: "Attendance",
+          record: o.id,
+          description: `Geofence radius for ${o.name}`,
+          prev: `${o.radius} m`,
+          next: `${r} m`,
+        });
+        toast.success("Radius updated");
+      } catch (err: any) {
+        toast.error(err?.error || err?.detail || err?.message || "Failed to update radius");
       }
-      officesStore.set((l) => l.map((x) => (x.id === o.id ? { ...x, radius: r } : x)));
-      logAudit({
-        action: "Updated settings",
-        module: "Attendance",
-        record: o.id,
-        description: `Geofence radius for ${o.name}`,
-        prev: `${o.radius} m`,
-        next: `${r} m`,
-      });
-      toast.success("Radius updated");
     }
   };
 
@@ -1180,80 +1219,139 @@ export function OfficeLocations() {
       if (!isNaN(Number(o.id))) {
         await api.patch(`/branches/${o.id}/`, { is_active: v });
       }
-    } catch (err) {
-      console.warn("Could not patch branch status to backend:", err);
+      officesStore.set((l) => l.map((x) => (x.id === o.id ? { ...x, active: v } : x)));
+      logAudit({
+        action: "Updated settings",
+        module: "Attendance",
+        record: o.id,
+        description: `${o.name} ${v ? "enabled" : "disabled"} for attendance`,
+        prev: v ? "Off" : "On",
+        next: v ? "On" : "Off",
+      });
+      toast.success(`${o.name} ${v ? "activated" : "deactivated"}`);
+    } catch (err: any) {
+      toast.error(err?.error || err?.detail || err?.message || "Failed to update office status");
     }
-    officesStore.set((l) => l.map((x) => (x.id === o.id ? { ...x, active: v } : x)));
-    logAudit({
-      action: "Updated settings",
-      module: "Attendance",
-      record: o.id,
-      description: `${o.name} ${v ? "enabled" : "disabled"} for attendance`,
-      prev: v ? "Off" : "On",
-      next: v ? "On" : "Off",
-    });
-    toast.success(`${o.name} ${v ? "activated" : "deactivated"}`);
   };
 
-  const addLocation = async () => {
+  const saveLocation = async () => {
     if (!form.name.trim()) return;
     const latNum = form.latitude.trim() && !isNaN(Number(form.latitude)) ? Number(form.latitude) : 11.2588;
     const lngNum = form.longitude.trim() && !isNaN(Number(form.longitude)) ? Number(form.longitude) : 75.7804;
-    const code = form.name.trim().slice(0, 8).toUpperCase().replace(/\s+/g, "-");
-    const payload = {
-      code,
-      name: form.name.trim(),
-      address: form.address || "Kozhikode, Kerala",
-      city: "Kozhikode",
-      state: "Kerala",
-      state_code: "32",
-      latitude: latNum,
-      longitude: lngNum,
-      geofence_radius_meters: Number(form.radius) || 150,
-      is_active: true,
-    };
+    const radiusNum = Number(form.radius) || 150;
+    const cityVal = form.city.trim() || editingOffice?.city || "Kozhikode";
+    const addressVal = form.address.trim() || `${cityVal}, Kerala`;
 
+    setSavingLocation(true);
     try {
-      const res: any = await api.post("/branches/", payload);
-      const newOffice: Office = {
-        id: String(res.id || `OFF-${offices.length + 1}`),
-        name: res.name || form.name,
-        address: res.address || form.address || "—",
-        lat: Number(res.latitude) || latNum,
-        lng: Number(res.longitude) || lngNum,
-        radius: Number(res.geofence_radius_meters) || Number(form.radius) || 150,
-        active: true,
-      };
-      officesStore.set((l) => [...l, newOffice]);
-      toast.success("Office location saved to database");
-    } catch (err: any) {
-      // Fallback local store
-      const id = `OFF-${offices.length + 1}`;
-      officesStore.set((l) => [
-        ...l,
-        {
-          id,
-          name: form.name,
-          address: form.address || "—",
-          lat: latNum,
-          lng: lngNum,
-          radius: Number(form.radius) || 150,
-          active: true,
-        },
-      ]);
-      toast.info("Office location added locally");
-    }
+      if (editingOffice) {
+        const res: any = !isNaN(Number(editingOffice.id))
+          ? await api.patch(`/branches/${editingOffice.id}/`, {
+              name: form.name.trim(),
+              address: addressVal,
+              city: cityVal,
+              latitude: latNum,
+              longitude: lngNum,
+              geofence_radius_meters: radiusNum,
+            })
+          : {
+              id: editingOffice.id,
+              name: form.name.trim(),
+              address: addressVal,
+              city: cityVal,
+              latitude: latNum,
+              longitude: lngNum,
+              geofence_radius_meters: radiusNum,
+              is_active: editingOffice.active,
+            };
 
-    logAudit({
-      action: "Updated settings",
-      module: "Attendance",
-      record: form.name,
-      description: `Added office location ${form.name} (${latNum.toFixed(4)}, ${lngNum.toFixed(4)})`,
-      next: `${form.radius} m radius`,
-    });
-    setAdding(false);
-    setForm({ name: "", address: "", radius: "150", latitude: "", longitude: "" });
-    setLocAccuracy(null);
+        const updated: Office = {
+          id: String(res.id || editingOffice.id),
+          name: res.name || form.name.trim(),
+          address: res.address || addressVal,
+          city: res.city || cityVal,
+          lat: Number(res.latitude) || latNum,
+          lng: Number(res.longitude) || lngNum,
+          radius: Number(res.geofence_radius_meters) || radiusNum,
+          active: res.is_active !== false,
+        };
+        officesStore.set((l) => l.map((x) => (x.id === editingOffice.id ? updated : x)));
+        logAudit({
+          action: "Updated settings",
+          module: "Attendance",
+          record: updated.id,
+          description: `Updated office location ${updated.name} (${latNum.toFixed(4)}, ${lngNum.toFixed(4)})`,
+          prev: `${editingOffice.name} (${editingOffice.radius} m)`,
+          next: `${updated.name} (${radiusNum} m)`,
+        });
+        toast.success("Office location updated");
+      } else {
+        const payload = {
+          name: form.name.trim(),
+          address: addressVal,
+          city: cityVal,
+          state: "Kerala",
+          state_code: "32",
+          latitude: latNum,
+          longitude: lngNum,
+          geofence_radius_meters: radiusNum,
+          is_active: true,
+        };
+        const res: any = await api.post("/branches/", payload);
+        const newOffice: Office = {
+          id: String(res.id),
+          name: res.name || form.name.trim(),
+          address: res.address || addressVal,
+          city: res.city || cityVal,
+          lat: Number(res.latitude) || latNum,
+          lng: Number(res.longitude) || lngNum,
+          radius: Number(res.geofence_radius_meters) || radiusNum,
+          active: res.is_active !== false,
+        };
+        officesStore.set((l) => [...l, newOffice]);
+        logAudit({
+          action: "Updated settings",
+          module: "Attendance",
+          record: newOffice.id,
+          description: `Added office location ${newOffice.name} (${latNum.toFixed(4)}, ${lngNum.toFixed(4)})`,
+          next: `${radiusNum} m radius`,
+        });
+        toast.success("Office location saved to database");
+      }
+
+      setModalOpen(false);
+      setEditingOffice(null);
+      setForm(EMPTY_OFFICE_FORM);
+      setLocAccuracy(null);
+    } catch (err: any) {
+      toast.error(err?.error || err?.detail || err?.message || "Failed to save office location");
+    } finally {
+      setSavingLocation(false);
+    }
+  };
+
+  const confirmDeleteLocation = async () => {
+    if (!deletingOffice) return;
+    setDeletingLocation(true);
+    try {
+      if (!isNaN(Number(deletingOffice.id))) {
+        await api.delete(`/branches/${deletingOffice.id}/`);
+      }
+      officesStore.set((l) => l.filter((x) => x.id !== deletingOffice.id));
+      logAudit({
+        action: "Deleted settings",
+        module: "Attendance",
+        record: deletingOffice.id,
+        description: `Deleted office location ${deletingOffice.name}`,
+        prev: deletingOffice.name,
+      });
+      toast.success(`${deletingOffice.name} deleted`);
+      setDeletingOffice(null);
+    } catch (err: any) {
+      toast.error(err?.error || err?.detail || err?.message || "Could not delete office location. Deactivate it instead.");
+    } finally {
+      setDeletingLocation(false);
+    }
   };
 
   return (
@@ -1262,7 +1360,7 @@ export function OfficeLocations() {
         title="Office locations"
         description="Permitted areas for location-based attendance. Employees inside the radius are verified automatically."
         actions={
-          <Button size="sm" disabled={!canEdit} onClick={() => setAdding(true)}>
+          <Button size="sm" disabled={!canEdit} onClick={openAddModal}>
             <Plus className="size-4" /> Add location
           </Button>
         }
@@ -1271,16 +1369,44 @@ export function OfficeLocations() {
         {offices.map((o) => (
           <Panel key={o.id} bodyClassName="p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="font-semibold">{o.name}</p>
+              <div className="min-w-0">
+                <p className="font-semibold truncate">{o.name}</p>
                 <p className="text-xs text-muted-foreground">{o.address}</p>
               </div>
-              <Switch
-                checked={o.active}
-                disabled={!canEdit}
-                onCheckedChange={(v) => toggleActive(o, v)}
-                aria-label={`${o.name} active`}
-              />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {canEdit && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    onClick={() => openEditModal(o)}
+                    aria-label={`Edit ${o.name}`}
+                    title="Edit location"
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 text-destructive hover:text-destructive"
+                    onClick={() => setDeletingOffice(o)}
+                    aria-label={`Delete ${o.name}`}
+                    title="Delete location"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                )}
+                <Switch
+                  checked={o.active}
+                  disabled={!canEdit}
+                  onCheckedChange={(v) => toggleActive(o, v)}
+                  aria-label={`${o.name} active`}
+                />
+              </div>
             </div>
             <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-md bg-muted/60">
               <span className="absolute size-24 rounded-full border-2 border-dashed border-accent/60 bg-accent/10" />
@@ -1295,6 +1421,7 @@ export function OfficeLocations() {
                 <Input
                   type="number"
                   className="h-9 w-24 text-right"
+                  key={`${o.id}-${o.radius}`}
                   defaultValue={o.radius}
                   disabled={!canEdit}
                   onBlur={(e) => updateRadius(o, Number(e.target.value))}
@@ -1305,19 +1432,34 @@ export function OfficeLocations() {
           </Panel>
         ))}
       </div>
-      <Dialog open={adding} onOpenChange={setAdding}>
+      <Dialog
+        open={modalOpen}
+        onOpenChange={(v) => {
+          setModalOpen(v);
+          if (!v) setEditingOffice(null);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add office location</DialogTitle>
-            <DialogDescription>Configures a new physical branch geofence boundary for employee attendance.</DialogDescription>
+            <DialogTitle>{editingOffice ? "Edit office location" : "Add office location"}</DialogTitle>
+            <DialogDescription>
+              {editingOffice
+                ? "Update branch name, address, GPS coordinates, or attendance geofence radius."
+                : "Configures a new physical branch geofence boundary for employee attendance."}
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <Field label="Name" required>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Kannur branch" />
             </Field>
-            <Field label="Address">
-              <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street address or city" />
-            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Address">
+                <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street address" />
+              </Field>
+              <Field label="City">
+                <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="e.g. Kozhikode" />
+              </Field>
+            </div>
 
             <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -1380,15 +1522,39 @@ export function OfficeLocations() {
             </Field>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAdding(false)}>
+            <Button variant="outline" onClick={() => setModalOpen(false)} disabled={savingLocation}>
               Cancel
             </Button>
-            <Button disabled={!form.name.trim()} onClick={addLocation}>
-              Add
+            <Button disabled={!form.name.trim() || savingLocation} onClick={saveLocation}>
+              {savingLocation ? "Saving..." : editingOffice ? "Save changes" : "Add"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={Boolean(deletingOffice)} onOpenChange={(v) => !v && setDeletingOffice(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deletingOffice?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the office location. If warehouse stock, accounting entries, or production orders are linked to this branch, deletion will be blocked and you should deactivate it instead.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingLocation}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deletingLocation}
+              onClick={(e) => {
+                e.preventDefault();
+                confirmDeleteLocation();
+              }}
+            >
+              {deletingLocation ? "Deleting..." : "Delete location"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

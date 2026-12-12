@@ -11,17 +11,20 @@ import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/sales/shared";
 import { currentUser } from "@/lib/user";
+import { downloadAuthedFile } from "@/lib/download";
 import { documents as seed, type Doc, type DocCategory, type DocType } from "@/data/admin";
-import { api } from "@/lib/api";
+import { api, resolveMediaUrl } from "@/lib/api";
 
 const icons: Record<DocType, typeof FileText> = { PDF: FileText, Image: FileImage, Excel: FileSpreadsheet, Word: FileType, ZIP: FileArchive };
 const cats: DocCategory[] = ["Customers", "Suppliers", "Sales", "Purchases", "Employees", "Quotations", "Products", "Other"];
 const badge = (s: Doc["status"]) => <StatusBadge status={s === "Verified" ? "active" : s === "Archived" ? "inactive" : "pending"} label={s} />;
 
+type DocRow = Doc & { backendId?: number; fileUrl?: string };
+
 export function DocumentsPage() {
-  const [rows, setRows] = useState<(Doc & { fileUrl?: string })[]>(seed);
+  const [rows, setRows] = useState<DocRow[]>(seed);
   const [loading, setLoading] = useState(false);
-  const [preview, setPreview] = useState<(Doc & { fileUrl?: string }) | null>(null);
+  const [preview, setPreview] = useState<DocRow | null>(null);
   const [upload, setUpload] = useState(false);
 
   const fetchDocs = () => {
@@ -30,8 +33,9 @@ export function DocumentsPage() {
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         if (list.length > 0) {
-          const mapped: (Doc & { fileUrl?: string })[] = list.map((d: any) => ({
+          const mapped: DocRow[] = list.map((d: any) => ({
             id: d.code || `DOC-${d.id}`,
+            backendId: d.id,
             name: d.name,
             type: (d.type || "PDF") as DocType,
             category: (d.category || "Other") as DocCategory,
@@ -47,7 +51,7 @@ export function DocumentsPage() {
           setRows(mapped);
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => setLoading(false));
   };
 
@@ -94,23 +98,18 @@ export function DocumentsPage() {
   );
 }
 
-function downloadDoc(doc: Doc & { fileUrl?: string }) {
+function downloadDoc(doc: DocRow) {
+  if (doc.backendId && doc.fileUrl) {
+    void downloadAuthedFile(`/documents/${doc.backendId}/download/`, doc.name, `Downloading ${doc.name}...`);
+    return;
+  }
   if (doc.fileUrl) {
-    window.open(doc.fileUrl, "_blank");
+    const resolved = resolveMediaUrl(doc.fileUrl) || doc.fileUrl;
+    window.open(resolved, "_blank", "noopener,noreferrer");
     toast.success(`Opening ${doc.name}`);
     return;
   }
-  const content = `ERP Document Record\nName: ${doc.name}\nCategory: ${doc.category}\nRecord: ${doc.record}\nUploaded By: ${doc.by}\nUpload Date: ${doc.date}\nSize: ${doc.size}\nStatus: ${doc.status}\n`;
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = doc.name;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-  toast.success(`Downloaded ${doc.name}`);
+  toast.error(`No uploaded binary file stored for ${doc.name}`);
 }
 
 function PreviewDialog({ doc, onClose }: { doc: Doc | null; onClose: () => void }) {

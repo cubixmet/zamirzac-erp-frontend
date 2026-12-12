@@ -10,13 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { inr } from "@/lib/format";
+import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
 import { lineAmount, lineTax, type Invoice } from "@/data/sales";
 import { api, salesApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { companyConfig as company } from "@/config/company";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2 } from "./shared";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const tip = { borderRadius: 8, border: "1px solid var(--color-border)", fontSize: 12 };
@@ -258,7 +259,7 @@ export function SalesInvoices() {
         }
         actions={
           <>
-            <ExportButtons />
+            <ExportButtons exportEndpoint="/sales/invoices/export/" filenamePrefix="sales_invoices" moduleName="Sales" />
             {!nonGstMode ? (
               <Button
                 variant="outline"
@@ -289,9 +290,22 @@ export function SalesInvoices() {
         getId={(i) => i.id}
         entity="invoice"
         removeLabel="Void"
+        onDelete={async (i) => {
+          const targetId = i.backendId || i.id;
+          await api.post(`/sales/invoices/${targetId}/void/`, { reason: "Voided from UI" });
+          fetchInvoices(page, searchQuery, statusFilter, pageSize);
+        }}
         searchPlaceholder="Search invoice, customer or PO"
         filters={[{ label: "Status", get: (i) => i.status, options: ["Draft", "Pending", "Partial", "Paid"] }]}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (i) => {
+              const targetId = i.backendId || i.id;
+              void downloadAuthedFile(`/sales/invoices/${targetId}/pdf/`, `${i.id}.pdf`, `Downloading ${i.id} PDF...`);
+            },
+          },
           {
             label: "Email invoice",
             icon: <Send className="size-4" />,
@@ -337,13 +351,6 @@ export function SalesInvoices() {
           },
         ]}
         form={(i) => <FormGrid fields={[{ label: "Customer", value: i?.customer, wide: true }, { label: "Due date", value: i?.due }, { label: "Customer PO", value: i?.po }, { label: "Salesperson", value: i?.salesperson }, { label: "Status", value: i?.status, options: ["Draft", "Pending", "Partial", "Paid"] }]} />}
-        onDelete={async (i) => {
-          if (i.backendId) {
-            await api.delete(`/sales/invoices/${i.backendId}/`);
-            toast.success(`Invoice ${i.id} voided`);
-            fetchInvoices(page, searchQuery, statusFilter, pageSize);
-          }
-        }}
         detail={(i) => (
           <div className="space-y-4">
             <DetailGrid items={[["Customer", i.customer], ["Date", i.date], ["Due", i.due], ["PO", i.po], ["Total", inr(i.grand)], ["Balance", inr(i.balance)]]} />
@@ -458,7 +465,7 @@ export function SalesOrders() {
 
   return (
     <>
-      <SectionHeader title="Sales orders" description="Confirmed customer orders before invoicing." actions={<ExportButtons />} />
+      <SectionHeader title="Sales orders" description="Confirmed customer orders before invoicing." actions={<ExportButtons exportEndpoint="/sales/orders/export/" filenamePrefix="sales_orders" moduleName="Sales" />} />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Open orders" value={String(rows.filter((o) => !["Invoiced", "Cancelled", "Delivered"].includes(o.status)).length)} />
         <KpiCard label="Order value" value={inr(sum(rows, (o) => o.total))} />
@@ -604,7 +611,7 @@ export function printPaymentReceipt(p: CP) {
     <!DOCTYPE html>
     <html>
       <head>
-        <title>PaymentReceipt_${p.id}_${(p.customer || "Customer").replace(/\\s+/g, "_")}</title>
+        <title>PaymentReceipt_${escapeHtml(p.id)}_${escapeHtml((p.customer || "Customer").replace(/\s+/g, "_"))}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111; line-height: 1.5; padding: 24px; }
@@ -626,28 +633,28 @@ export function printPaymentReceipt(p: CP) {
       <body>
         <div class="header">
           <div>
-            <div class="company-name">${company.name}</div>
-            <div style="font-size: 12px; color: #475569;">${company.location}</div>
-            <div style="font-size: 12px; color: #475569;">GSTIN: ${company.gstin} · Phone: ${company.phone} · Email: ${company.email}</div>
+            <div class="company-name">${escapeHtml(company.name)}</div>
+            <div style="font-size: 12px; color: #475569;">${escapeHtml(company.location)}</div>
+            <div style="font-size: 12px; color: #475569;">GSTIN: ${escapeHtml(company.gstin)} · Phone: ${escapeHtml(company.phone)} · Email: ${escapeHtml(company.email)}</div>
           </div>
           <div class="title-block">
             <h1>Payment Receipt</h1>
-            <div style="font-size: 14px; font-weight: 600; color: #334155; margin-top: 4px;">${p.id}</div>
-            <div style="font-size: 12px; color: #64748b;">Date: ${p.date}</div>
+            <div style="font-size: 14px; font-weight: 600; color: #334155; margin-top: 4px;">${escapeHtml(p.id)}</div>
+            <div style="font-size: 12px; color: #64748b;">Date: ${escapeHtml(p.date)}</div>
           </div>
         </div>
 
         <div class="amount-card">
           <div class="amount-label">Amount Received</div>
-          <div class="amount-val">${inr(p.amount)}</div>
-          <div style="font-size: 12px; color: #15803d; margin-top: 4px;">Status: <strong>${p.status}</strong></div>
+          <div class="amount-val">${escapeHtml(inr(p.amount))}</div>
+          <div style="font-size: 12px; color: #15803d; margin-top: 4px;">Status: <strong>${escapeHtml(p.status)}</strong></div>
         </div>
 
         <div class="meta-box">
-          <div class="meta-item"><span class="meta-label">Received From (Customer)</span><span class="meta-value">${p.customer}</span></div>
-          <div class="meta-item"><span class="meta-label">Payment Mode</span><span class="meta-value">${p.mode}</span></div>
-          <div class="meta-item"><span class="meta-label">Against Invoice</span><span class="meta-value">${p.invoice}</span></div>
-          <div class="meta-item"><span class="meta-label">Reference / UTR</span><span class="meta-value">${p.ref}</span></div>
+          <div class="meta-item"><span class="meta-label">Received From (Customer)</span><span class="meta-value">${escapeHtml(p.customer)}</span></div>
+          <div class="meta-item"><span class="meta-label">Payment Mode</span><span class="meta-value">${escapeHtml(p.mode)}</span></div>
+          <div class="meta-item"><span class="meta-label">Against Invoice</span><span class="meta-value">${escapeHtml(p.invoice)}</span></div>
+          <div class="meta-item"><span class="meta-label">Reference / UTR</span><span class="meta-value">${escapeHtml(p.ref)}</span></div>
         </div>
 
         <div class="footer">
@@ -716,7 +723,7 @@ export function CustomerPayments() {
 
   return (
     <>
-      <SectionHeader title="Customer payments" description="Money received against sales invoices." actions={<ExportButtons />} />
+      <SectionHeader title="Customer payments" description="Money received against sales invoices." actions={<ExportButtons exportEndpoint="/sales/payments/export/" filenamePrefix="customer_receipts" moduleName="Sales" />} />
       <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard label="Received" value={inr(sum(rows.filter((p) => p.status === "Cleared"), (p) => p.amount))} tone="up" hint="Cleared" />
         <KpiCard label="Pending clearance" value={inr(sum(rows.filter((p) => p.status === "Pending"), (p) => p.amount))} />
@@ -727,9 +734,22 @@ export function CustomerPayments() {
         getId={(p) => p.id}
         entity="payment"
         removeLabel="Void"
+        onDelete={async (p) => {
+          const targetId = p.backendId || p.id;
+          await api.post(`/sales/payments/${targetId}/void/`, { reason: "Receipt voided from UI" });
+          fetchPayments();
+        }}
         search={(p) => `${p.id} ${p.customer} ${p.invoice} ${p.ref}`}
         filters={[{ label: "Modes", get: (p) => p.mode }, { label: "Status", get: (p) => p.status }]}
         extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (p) => {
+              const targetId = p.backendId || p.id;
+              void downloadAuthedFile(`/sales/payments/${targetId}/pdf/`, `${p.id}_receipt.pdf`, `Downloading ${p.id} PDF...`);
+            },
+          },
           {
             label: "Print / Save PDF",
             icon: <Printer className="size-4" />,
@@ -855,7 +875,7 @@ export function SalesReturns() {
 
   return (
     <>
-      <SectionHeader title="Sales returns" description="Goods returned by customers against invoices." actions={<ExportButtons />} />
+      <SectionHeader title="Sales returns" description="Goods returned by customers against invoices." actions={<ExportButtons exportEndpoint="/sales/returns/export/" filenamePrefix="sales_returns" moduleName="Sales" />} />
       <DataTable<SR>
         rows={rows}
         getId={(s) => s.id}
@@ -978,12 +998,22 @@ export function CreditNotes() {
 
   return (
     <>
-      <SectionHeader title="Credit notes" description="Credits issued for approved returns and adjustments." actions={<ExportButtons />} />
+      <SectionHeader title="Credit notes" description="Credits issued for approved returns and adjustments." actions={<ExportButtons exportEndpoint="/sales/credit-notes/export/" filenamePrefix="credit_notes" moduleName="Sales" />} />
       <DataTable<CN>
         rows={rows}
         getId={(c) => c.id}
         entity="credit note"
-        removeLabel="Void"
+        removeLabel="Delete"
+        extraActions={[
+          {
+            label: "Download PDF",
+            icon: <Download className="size-4" />,
+            onClick: (c) => {
+              const target = c.backendId || c.id;
+              void downloadAuthedFile(`/sales/credit-notes/${target}/pdf/`, `${c.id}.pdf`, `Downloading ${c.id} PDF...`);
+            },
+          },
+        ]}
         search={(c) => `${c.id} ${c.customer} ${c.against}`}
         filters={[{ label: "Status", get: (c) => c.status }]}
         createLabel="Issue credit note"
@@ -1016,7 +1046,7 @@ export function CreditNotes() {
         onDelete={async (c) => {
           if (c.backendId) {
             await api.delete(`/sales/credit-notes/${c.backendId}/`);
-            toast.success(`Credit note ${c.id} voided`);
+            toast.success(`Credit note ${c.id} deleted`);
             fetchCreditNotes();
           }
         }}
@@ -1182,9 +1212,38 @@ export function InvoiceDetail({ id }: { id: string }) {
           <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold sm:text-2xl">{inv.code} <StatusBadge status={inv.status} /></h1>
           <p className="text-sm text-muted-foreground">{inv.customer_name} · {inv.invoice_date}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Download className="size-4" /> Download</Button>
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              printDocumentSheet({
+                title: inv.is_non_gst ? "INVOICE" : "TAX INVOICE",
+                number: inv.code,
+                date: inv.invoice_date,
+                partyName: inv.customer_name || "Customer",
+                partyGstin: inv.customer_gstin || "",
+                lines,
+                received,
+                extraMeta: [
+                  ["Status", String(inv.status || "")],
+                  ["Due Date", String(inv.due_date || "-")],
+                  ["PO Ref", String(inv.customer_po_ref || "-")],
+                ],
+              })
+            }
+          >
+            <Printer className="size-4" /> Print
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void downloadAuthedFile(`/sales/invoices/${inv.id}/pdf/`, `${inv.code}.pdf`, `Downloading ${inv.code} PDF...`)
+            }
+          >
+            <Download className="size-4" /> Download PDF
+          </Button>
           <Button
             variant="outline"
             size="sm"

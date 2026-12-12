@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { inr } from "@/lib/format";
+import { escapeHtml, inr } from "@/lib/format";
+import { downloadTabularExport, openPrintHtml } from "@/lib/download";
 import { currentUser } from "@/lib/user";
 import { defaultTerms, lineAmount, totals, customers, products, type Attachment, type Line } from "@/data/sales";
 
@@ -76,16 +77,7 @@ export function AttachmentPanel({
       toast.success(`Opening ${a.name}`);
       return;
     }
-    const blob = new Blob([`ERP Attachment: ${a.name}\nSize: ${a.size}\nType: ${a.type}\nRecord: ${a.record}`], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = a.name;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success(`Downloaded ${a.name}`);
+    toast.error(`No uploaded binary file stored for "${a.name}".`);
   };
 
   return (
@@ -155,7 +147,7 @@ export function AttachmentPanel({
 export function DocumentEditor({ mode, initial, onSaved }: {
 
   mode: "invoice" | "quotation";
-  initial?: { customerId?: string; lines?: Line[]; notes?: string } | undefined;
+  initial?: { quoteId?: number | string; quoteCode?: string; customerId?: string; lines?: Line[]; notes?: string; terms?: string; docDate?: string; docDue?: string } | undefined;
   onSaved?: (() => void) | undefined;
 }) {
   const [customerList, setCustomerList] = useState<any[]>([]);
@@ -170,16 +162,17 @@ export function DocumentEditor({ mode, initial, onSaved }: {
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const defaultDue = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-  const [docDate, setDocDate] = useState(todayStr);
-  const [docDue, setDocDue] = useState(defaultDue);
+  const [docDate, setDocDate] = useState(initial?.docDate || todayStr);
+  const [docDue, setDocDue] = useState(initial?.docDue || defaultDue);
   const [poRef, setPoRef] = useState("");
   const [notesVal, setNotesVal] = useState(initial?.notes ?? "");
+  const [termsVal, setTermsVal] = useState(initial?.terms ?? defaultTerms);
 
   useEffect(() => {
     let isMounted = true;
     Promise.all([
-      api.get<any>("/parties/customers/"),
-      api.get<any>("/catalog/items/"),
+      api.get<any>("/parties/customers/?page_size=100"),
+      api.get<any>("/catalog/items/?page_size=100"),
     ])
       .then(([custRes, itemsRes]) => {
         if (!isMounted) return;
@@ -283,7 +276,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   };
   const label = mode === "invoice" ? "invoice" : "quotation";
 
-  const save = async (isDraft: boolean) => {
+  const save = async (isDraft: boolean, sendAfterSave = false) => {
     try {
       setSaving(true);
       const custObj = customerList.find((x) => String(x.id) === String(customerId));
@@ -343,20 +336,36 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           customer: custBackendId,
           quotation_date: docDate,
           valid_till: docDue,
+          terms: termsVal,
           notes: notesVal,
           status: isDraft ? "Draft" : "Sent",
           lines: linesPayload,
         };
-        const created = await api.post<any>("/sales/quotations/", payload);
-        toast.success(isDraft ? "Draft quotation saved" : `Quotation ${created.code || "QT"} saved to database!`);
+        const saved = initial?.quoteId
+          ? await api.patch<any>(`/sales/quotations/${initial.quoteId}/`, payload)
+          : await api.post<any>("/sales/quotations/", payload);
+        if (sendAfterSave && saved?.id) {
+          try {
+            await api.post<any>(`/sales/quotations/${saved.id}/send-email/`, {});
+            toast.success(`Quotation ${saved.code || "QT"} saved and emailed to customer!`);
+          } catch (mailErr: any) {
+            toast.warning(mailErr?.message || `Quotation ${saved.code || "QT"} saved, but email could not be sent.`);
+          }
+        } else {
+          toast.success(
+            isDraft
+              ? "Draft quotation saved"
+              : `Quotation ${saved.code || "QT"} ${initial?.quoteId ? "updated" : "saved to database"}!`,
+          );
+        }
         onSaved?.();
       }
     } catch (err: any) {
       const errorMsg =
         err?.fieldErrors
           ? Object.entries(err.fieldErrors)
-              .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
-              .join("; ")
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join("; ")
           : err?.message || "Failed to save document";
       toast.error(errorMsg);
     } finally {
@@ -403,7 +412,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         </Panel>
         <Panel title={mode === "invoice" ? "Invoice details" : "Quotation details"}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={mode === "invoice" ? "Invoice no." : "Quotation no."}><Input className="h-9 text-muted-foreground bg-muted" readOnly value="Auto-generated" /></Field>
+            <Field label={mode === "invoice" ? "Invoice no." : "Quotation no."}><Input className="h-9 text-muted-foreground bg-muted" readOnly value={initial?.quoteCode || "Auto-generated"} /></Field>
             <Field label="Date" required><Input className="h-9" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} /></Field>
             <Field label={mode === "invoice" ? "Due date" : "Valid till"}><Input className="h-9" type="date" value={docDue} onChange={(e) => setDocDue(e.target.value)} /></Field>
             <Field label={mode === "invoice" ? "Customer PO" : "Salesperson"}><Input className="h-9" value={poRef} onChange={(e) => setPoRef(e.target.value)} placeholder={mode === "invoice" ? "PO reference" : currentUser.name} /></Field>
@@ -471,13 +480,21 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             <Panel title="Notes & terms">
               <div className="grid gap-3 md:grid-cols-2">
                 <Field label="Notes to customer"><Textarea rows={5} value={notesVal} onChange={(e) => setNotesVal(e.target.value)} placeholder="e.g. Includes one free design revision" /></Field>
-                <Field label="Terms & conditions"><Textarea rows={5} defaultValue={defaultTerms} /></Field>
+                <Field label="Terms & conditions"><Textarea rows={5} value={termsVal} onChange={(e) => setTermsVal(e.target.value)} /></Field>
               </div>
             </Panel>
           ) : (
             <Panel title="Notes"><Textarea rows={3} value={notesVal} onChange={(e) => setNotesVal(e.target.value)} placeholder="Thank you for your business." /></Panel>
           )}
-          <AttachmentPanel items={[]} compact />
+          {initial?.quoteId ? (
+            <Panel title="Attachments">
+              <p className="text-xs text-muted-foreground">Manage files attached to {initial.quoteCode || "this quotation"} from the quotation detail page after saving.</p>
+            </Panel>
+          ) : (
+            <Panel title="Attachments">
+              <p className="text-xs text-muted-foreground">Save this {label} first, then attach supporting documents on its detail page.</p>
+            </Panel>
+          )}
         </div>
         <Panel title="Summary">
           <dl className="space-y-2 text-sm">
@@ -498,9 +515,42 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             <Button variant="outline" disabled={saving} onClick={() => save(true)}>Save draft</Button>
             <Button disabled={saving} onClick={() => save(false)}>{saving ? "Saving..." : `Save ${label}`}</Button>
             <Button variant="outline" size="sm" onClick={() => setPreview(true)}><Eye className="size-4" /> Preview</Button>
-            <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
-            <Button variant="outline" size="sm" onClick={() => window.print()}><Download className="size-4" /> Download</Button>
-            <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false)}><Send className="size-4" /> {saving ? "Sending..." : "Save & Email"}</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                printDocumentSheet({
+                  title: mode === "invoice" ? (isNonGstMode() ? "INVOICE" : "TAX INVOICE") : "QUOTATION",
+                  number: mode === "invoice" ? "INV-DRAFT" : "QT-DRAFT",
+                  date: docDate,
+                  partyName: c?.name || "Customer",
+                  partyAddress: c?.address || "",
+                  partyGstin: c?.gstin || "",
+                  lines,
+                  ...(mode === "invoice" ? { received } : {}),
+                })
+              }
+            >
+              <Printer className="size-4" /> Print
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                void downloadTabularExport({
+                  module: mode === "invoice" ? "Sales" : "Quotations",
+                  format: "pdf",
+                  title: `${mode === "invoice" ? "Invoice" : "Quotation"} Draft — ${c?.name || "Customer"}`,
+                  subtitle: `Date: ${docDate} · Grand Total: ${inr2(t.grand)}`,
+                  headers: ["Item", "Qty", "Rate", "Disc %", "Tax %", "Line Total"],
+                  rows: lines.map((l) => [l.name || l.description || "Item", l.qty, l.rate, l.discount, l.tax, Math.round(lineAmount(l) * (1 + l.tax / 100) * 100) / 100]),
+                  filename: `${mode}_draft_${docDate}`,
+                })
+              }
+            >
+              <Download className="size-4" /> Download
+            </Button>
+            <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false, true)}><Send className="size-4" /> {saving ? "Sending..." : "Save & Email"}</Button>
           </div>
         </Panel>
       </div>
@@ -508,15 +558,81 @@ export function DocumentEditor({ mode, initial, onSaved }: {
       <Dialog open={preview} onOpenChange={setPreview}>
         <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle className="capitalize">{label} preview</DialogTitle><DialogDescription>How the customer will see this document</DialogDescription></DialogHeader>
-          <DocumentSheet title={mode === "invoice" ? "TAX INVOICE" : "QUOTATION"} number={mode === "invoice" ? "INV-NEW" : "QT-NEW"} date={docDate} customerId={String(customerId)} lines={lines} received={mode === "invoice" ? received : undefined} />
+          <DocumentSheet
+            title={mode === "invoice" ? "TAX INVOICE" : "QUOTATION"}
+            number={initial?.quoteCode || (mode === "invoice" ? "INV-NEW" : "QT-NEW")}
+            date={docDate}
+            customerId={String(customerId)}
+            {...(c ? { customerInfo: { name: c.name, address: c.address, gstin: c.gstin } } : {})}
+            lines={lines}
+            received={mode === "invoice" ? received : undefined}
+          />
         </DialogContent>
       </Dialog>
     </div>
   );
 }
 
-export function DocumentSheet({ title, number, date, customerId, lines, received, extra }: { title: string; number: string; date: string; customerId: string; lines: Line[]; received?: number | undefined; extra?: ReactNode }) {
-  const c = customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered" };
+export function printDocumentSheet(opts: {
+  title: string;
+  number: string;
+  date: string;
+  partyName: string;
+  partyAddress?: string;
+  partyGstin?: string;
+  lines: Line[];
+  received?: number | undefined;
+  extraMeta?: [string, string][];
+}) {
+  const t = totals(opts.lines, opts.received ?? 0);
+  const rowsHtml = opts.lines
+    .map((l, idx) => {
+      const amt = lineAmount(l);
+      const lineTotal = amt * (1 + l.tax / 100);
+      return `<tr>
+        <td class="num">${idx + 1}</td>
+        <td><strong>${escapeHtml(l.name || "Item")}</strong>${l.description ? `<br/><span class="muted">${escapeHtml(l.description)}</span>` : ""}</td>
+        <td class="num">${escapeHtml(l.qty)}</td>
+        <td class="num">${escapeHtml(inr2(l.rate))}</td>
+        <td class="num">${escapeHtml(l.discount)}%</td>
+        <td class="num">${escapeHtml(l.tax)}%</td>
+        <td class="num">${escapeHtml(inr2(lineTotal))}</td>
+      </tr>`;
+    })
+    .join("");
+  const metaHtml = (opts.extraMeta || [])
+    .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`)
+    .join("");
+  const body = `
+    <div class="grid-box">
+      <div>
+        <div class="muted" style="text-transform:uppercase;font-weight:600;margin-bottom:4px;">Bill To</div>
+        <div style="font-weight:700;font-size:13px;">${escapeHtml(opts.partyName)}</div>
+        ${opts.partyAddress ? `<div>${escapeHtml(opts.partyAddress)}</div>` : ""}
+        ${opts.partyGstin ? `<div class="muted">GSTIN: ${escapeHtml(opts.partyGstin)}</div>` : ""}
+      </div>
+      <div>
+        <div class="muted" style="text-transform:uppercase;font-weight:600;margin-bottom:4px;">Document Details</div>
+        <div><strong>Number:</strong> ${escapeHtml(opts.number)}</div>
+        <div><strong>Date:</strong> ${escapeHtml(opts.date)}</div>
+        ${metaHtml}
+      </div>
+    </div>
+    <table>
+      <thead><tr><th class="num">#</th><th>Item / Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">GST</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="7">No line items</td></tr>'}</tbody>
+    </table>
+    <div class="totals">
+      <div class="totals-row"><span>Taxable Value</span><span>${escapeHtml(inr2(t.sub))}</span></div>
+      <div class="totals-row"><span>Total GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>
+      <div class="totals-row grand"><span>Grand Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
+      ${opts.received !== undefined ? `<div class="totals-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance</span><span>${escapeHtml(inr(Math.max(0, t.grand - opts.received)))}</span></div>` : ""}
+    </div>`;
+  openPrintHtml(`${opts.title} — ${opts.number}`, body, `${opts.number} · ${opts.date}`);
+}
+
+export function DocumentSheet({ title, number, date, customerId, customerInfo, lines, received, extra }: { title: string; number: string; date: string; customerId: string; customerInfo?: { name: string; address?: string; gstin?: string | null }; lines: Line[]; received?: number | undefined; extra?: ReactNode }) {
+  const c = customerInfo ?? customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered" };
   const t = totals(lines, received ?? 0);
   return (
     <div className="rounded-md border border-border bg-card p-5 text-sm">

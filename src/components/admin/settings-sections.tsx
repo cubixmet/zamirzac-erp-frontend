@@ -570,12 +570,23 @@ export function PurchaseSettings() {
   );
 }
 
+const STANDARD_CATEGORIES = [
+  "PVC & overlay",
+  "Ribbons & ink",
+  "Lanyard materials",
+  "Hooks & fittings",
+  "Holders & pouches",
+  "RFID inlays",
+  "Finished ID cards",
+  "Packaging",
+];
+
+type LiveRefItem = { id: number; label: string };
+
 export function InventorySettings() {
-  const [uoms, setUoms] = useState<string[]>(["Nos", "Sheet", "Roll", "Set", "Box", "Kg", "Ltr", "Pack"]);
-  const [categories, setCategories] = useState<string[]>([
-    "PVC & overlay", "Ribbons & ink", "Lanyard materials", "Hooks & fittings",
-    "Holders & pouches", "RFID inlays", "Finished ID cards", "Packaging",
-  ]);
+  const [uoms, setUoms] = useState<LiveRefItem[]>([]);
+  const [categories, setCategories] = useState<LiveRefItem[]>([]);
+  const [syncingDefaults, setSyncingDefaults] = useState(false);
   const [params, setParams] = useState({
     minimum_stock_basis: "Per item (manual)",
     valuation_method: "Weighted average",
@@ -592,68 +603,110 @@ export function InventorySettings() {
   const [saving, setSaving] = useState(false);
   const [testingAlerts, setTestingAlerts] = useState(false);
 
-  useEffect(() => {
+  const fetchInventoryMetadata = () => {
     if (!getAccessToken()) return;
     Promise.allSettled([
-      api.get<any>("/catalog/uoms/"),
-      api.get<any>("/catalog/categories/"),
+      api.get<any>("/catalog/uoms/?page_size=100"),
+      api.get<any>("/catalog/categories/?page_size=100"),
       settingsApi.getSection("inventory"),
     ]).then(([uomsRes, catsRes, settingsRes]) => {
       if (uomsRes.status === "fulfilled" && uomsRes.value) {
         const list = Array.isArray(uomsRes.value) ? uomsRes.value : (uomsRes.value.results ?? []);
-        if (list.length > 0) {
-          const codes = list.map((u: any) => u.code || u.name).filter(Boolean);
-          setUoms((prev) => Array.from(new Set([...codes, ...prev])));
-        }
+        setUoms(
+          list
+            .map((u: any) => ({ id: Number(u.id), label: u.code || u.name }))
+            .filter((u: LiveRefItem) => u.id && u.label),
+        );
       }
       if (catsRes.status === "fulfilled" && catsRes.value) {
         const list = Array.isArray(catsRes.value) ? catsRes.value : (catsRes.value.results ?? []);
-        if (list.length > 0) {
-          const names = list.map((c: any) => c.name).filter(Boolean);
-          setCategories((prev) => Array.from(new Set([...names, ...prev])));
-        }
+        setCategories(
+          list
+            .map((c: any) => ({ id: Number(c.id), label: c.name }))
+            .filter((c: LiveRefItem) => c.id && c.label),
+        );
       }
       if (settingsRes.status === "fulfilled" && settingsRes.value && Object.keys(settingsRes.value).length > 0) {
         setParams((prev) => ({ ...prev, ...settingsRes.value }));
       }
     });
+  };
+
+  useEffect(() => {
+    fetchInventoryMetadata();
   }, []);
 
   const handleAddUom = async (newUom: string) => {
-    if (!uoms.includes(newUom)) {
-      setUoms((prev) => [...prev, newUom]);
-    }
-    if (getAccessToken()) {
-      try {
-        await api.post("/catalog/uoms/", { code: newUom, name: newUom });
-        toast.success(`Unit '${newUom}' saved to database`);
-      } catch (err: any) {
-        console.debug("UOM sync deferred:", err?.message);
-      }
+    const clean = newUom.trim();
+    if (!clean) return;
+    try {
+      const created = await api.post<any>("/catalog/uoms/", { code: clean, name: clean });
+      setUoms((prev) => [...prev, { id: Number(created.id), label: created.code || clean }]);
+      toast.success(`Unit '${clean}' saved to database`);
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to save unit '${clean}'`);
     }
   };
 
-  const handleRemoveUom = (u: string) => {
-    setUoms((prev) => prev.filter((x) => x !== u));
+  const handleRemoveUom = async (label: string) => {
+    const target = uoms.find((u) => u.label === label);
+    if (!target) return;
+    try {
+      await api.delete(`/catalog/uoms/${target.id}/`);
+      setUoms((prev) => prev.filter((x) => x.id !== target.id));
+      toast.success(`Unit '${label}' deleted`);
+    } catch (err: any) {
+      toast.error(err?.message || `Cannot delete '${label}' while items use it`);
+    }
   };
 
   const handleAddCategory = async (newCat: string) => {
-    if (!categories.includes(newCat)) {
-      setCategories((prev) => [...prev, newCat]);
-    }
-    if (getAccessToken()) {
-      try {
-        const slug = newCat.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-        await api.post("/catalog/categories/", { name: newCat, slug });
-        toast.success(`Category '${newCat}' saved to database`);
-      } catch (err: any) {
-        console.debug("Category sync deferred:", err?.message);
-      }
+    const clean = newCat.trim();
+    if (!clean) return;
+    try {
+      const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+      const created = await api.post<any>("/catalog/categories/", { name: clean, slug });
+      setCategories((prev) => [...prev, { id: Number(created.id), label: created.name || clean }]);
+      toast.success(`Category '${clean}' saved to database`);
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to save category '${clean}'`);
     }
   };
 
-  const handleRemoveCategory = (c: string) => {
-    setCategories((prev) => prev.filter((x) => x !== c));
+  const handleRemoveCategory = async (label: string) => {
+    const target = categories.find((c) => c.label === label);
+    if (!target) return;
+    try {
+      await api.delete(`/catalog/categories/${target.id}/`);
+      setCategories((prev) => prev.filter((x) => x.id !== target.id));
+      toast.success(`Category '${label}' deleted`);
+    } catch (err: any) {
+      toast.error(err?.message || `Cannot delete '${label}' while items use it`);
+    }
+  };
+
+  const handleSeedStandardCategories = async () => {
+    const existingLower = new Set(categories.map((c) => c.label.toLowerCase()));
+    const missing = STANDARD_CATEGORIES.filter((name) => !existingLower.has(name.toLowerCase()));
+    if (missing.length === 0) {
+      toast.info("All standard categories are already in the database.");
+      return;
+    }
+    setSyncingDefaults(true);
+    let createdCount = 0;
+    try {
+      for (const name of missing) {
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+        await api.post("/catalog/categories/", { name, slug });
+        createdCount += 1;
+      }
+      toast.success(`Added ${createdCount} standard categories to database`);
+      fetchInventoryMetadata();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed while adding standard categories");
+    } finally {
+      setSyncingDefaults(false);
+    }
   };
 
   const handleTestAlerts = async () => {
@@ -699,11 +752,19 @@ export function InventorySettings() {
         actions={<Button size="sm" onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button>}
       />
       <Grid>
-        <Panel title="Units of measure">
-          <Chips items={uoms} onAdd={handleAddUom} onRemove={handleRemoveUom} placeholder="Add unit, e.g. Ream" />
+        <Panel title="Units of measure" description="Live units saved in catalog database.">
+          <Chips items={uoms.map((u) => u.label)} onAdd={(v) => void handleAddUom(v)} onRemove={(v) => void handleRemoveUom(v)} placeholder="Add unit, e.g. Ream" />
         </Panel>
-        <Panel title="Item categories">
-          <Chips items={categories} onAdd={handleAddCategory} onRemove={handleRemoveCategory} placeholder="Add category" />
+        <Panel
+          title="Item categories"
+          description="Exact categories shown in Inventory > Products."
+          actions={
+            <Button size="sm" variant="outline" disabled={syncingDefaults} onClick={() => void handleSeedStandardCategories()}>
+              {syncingDefaults ? "Adding…" : "Add standard categories"}
+            </Button>
+          }
+        >
+          <Chips items={categories.map((c) => c.label)} onAdd={(v) => void handleAddCategory(v)} onRemove={(v) => void handleRemoveCategory(v)} placeholder="Add category" />
         </Panel>
       </Grid>
       <Grid>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Copy, KeyRound, Plus, Power, ShieldCheck, Trash2, History, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,7 @@ export function UsersPage() {
   const [roles] = useRoles();
   const [activity, setActivity] = useState<AppUser | null>(null);
   const [reset, setReset] = useState<AppUser | null>(null);
+  const resendingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     api.get<{ results: any[] }>("/users/").then((res) => {
@@ -54,12 +55,16 @@ export function UsersPage() {
   }, []);
 
   const sendWelcomeEmail = async (u: AppUser) => {
+    if (resendingIdsRef.current.has(u.id)) return;
+    resendingIdsRef.current.add(u.id);
     try {
       toast.loading(`Sending welcome email to ${u.email}...`, { id: `resend-${u.id}` });
       const res: any = await api.post(`/users/${u.id}/resend-welcome/`);
       toast.success(res?.message || `Welcome email with credentials sent to ${u.email}`, { id: `resend-${u.id}` });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Failed to send welcome email", { id: `resend-${u.id}` });
+    } finally {
+      resendingIdsRef.current.delete(u.id);
     }
   };
 

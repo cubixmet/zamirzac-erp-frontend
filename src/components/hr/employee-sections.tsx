@@ -1,4 +1,4 @@
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Cake, CheckCircle2, Clock, Eye, Mail, Pencil, Phone, Plus, Send, Trash2, Trophy, Upload, UserPlus, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -93,7 +93,7 @@ const mapBackendEmployee = (e: any): Employee => {
     pan: e.pan || "—",
     uan: e.uan || "—",
     bank: e.bank_name || "State Bank of India",
-    account: e.account_number || "—",
+    account: e.account_number_masked || "—",
     basic,
     hra,
     conveyance,
@@ -340,6 +340,7 @@ export function Employees() {
   const [rows, setRows] = useState<Employee[]>([]);
   const [previewEmp, setPreviewEmp] = useState<Employee | null>(null);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const resendingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setRows(employees);
@@ -350,7 +351,7 @@ export function Employees() {
       <SectionHeader
         title="Employees"
         description="All registered staff members across departments and company branches."
-        actions={<ExportButtons />}
+        actions={<ExportButtons exportEndpoint="/hr/employees/export/" filenamePrefix="employees" moduleName="Employees" />}
       />
       <DataTable
         rows={rows}
@@ -376,11 +377,16 @@ export function Employees() {
             label: "Resend Welcome Email",
             show: (e) => !!e.email && e.email.includes("@"),
             onClick: async (e) => {
+              if (resendingIdsRef.current.has(e.id)) return;
+              resendingIdsRef.current.add(e.id);
               try {
+                toast.loading(`Sending welcome email to ${e.email}...`, { id: `resend-emp-${e.id}` });
                 const res: any = await api.post(`/hr/employees/${e.id}/resend-welcome/`, {});
-                toast.success(res?.message || `Welcome email dispatched to ${e.email}`);
+                toast.success(res?.message || `Welcome email dispatched to ${e.email}`, { id: `resend-emp-${e.id}` });
               } catch (err: any) {
-                toast.error(err?.message || "Failed to resend welcome email");
+                toast.error(err?.message || "Failed to resend welcome email", { id: `resend-emp-${e.id}` });
+              } finally {
+                resendingIdsRef.current.delete(e.id);
               }
             },
           },
@@ -1213,7 +1219,7 @@ export function EmployeeDetail({ id }: { id: string }) {
       conveyance: e.conveyance || 0,
       special: e.special || 0,
       bank: e.bank || "",
-      account: e.account || "",
+      account: "",
       uan: e.uan || "",
     });
     setOpenSalaryModal(true);
@@ -1224,16 +1230,20 @@ export function EmployeeDetail({ id }: { id: string }) {
     setSaving(true);
     const calculatedGross = Number(salaryForm.basic || 0) + Number(salaryForm.hra || 0) + Number(salaryForm.conveyance || 0) + Number(salaryForm.special || 0);
     try {
-      const res = await api.patch<any>(`/hr/employees/${e.id}/`, {
+      const payload: Record<string, any> = {
         basic_salary: salaryForm.basic,
         hra: salaryForm.hra,
         conveyance: salaryForm.conveyance,
         special_allowance: salaryForm.special,
         gross_salary: calculatedGross,
         bank_name: salaryForm.bank,
-        account_number: salaryForm.account,
         uan: salaryForm.uan,
-      });
+      };
+      const newAccount = salaryForm.account.trim();
+      if (newAccount) {
+        payload["account_number"] = newAccount;
+      }
+      const res = await api.patch<any>(`/hr/employees/${e.id}/`, payload);
       setE(mapBackendEmployee(res));
       setOpenSalaryModal(false);
       toast.success("Salary structure updated successfully");
@@ -1922,7 +1932,16 @@ export function EmployeeDetail({ id }: { id: string }) {
               </div>
               <div className="space-y-1">
                 <Label>Account Number</Label>
-                <Input value={salaryForm.account} onChange={(ev) => setSalaryForm({ ...salaryForm, account: ev.target.value })} placeholder="Account number" />
+                <Input
+                  value={salaryForm.account}
+                  onChange={(ev) => setSalaryForm({ ...salaryForm, account: ev.target.value })}
+                  placeholder="Enter new full account number to update"
+                />
+                {e.account && e.account !== "—" ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Current stored: <span className="font-mono">{e.account}</span> (leave blank to keep unchanged)
+                  </p>
+                ) : null}
               </div>
               <div className="space-y-1 sm:col-span-2">
                 <Label>UAN / PF Number</Label>

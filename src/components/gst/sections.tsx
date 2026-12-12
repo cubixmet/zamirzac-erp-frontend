@@ -13,7 +13,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr } from "@/lib/format";
 import { companyConfig as company } from "@/config/company";
-import { api } from "@/lib/api";
+import { api, gstApi } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { ExportPreferencesPanel, FinanceRecipientsPanel, historyStore } from "./gst-export";
 
 export type GstLineItem = {
@@ -675,8 +676,9 @@ export function GstReports() {
     hsn: "ready",
   });
   const [preview, setPreview] = useState<string | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
-  const [emailRecipient, setEmailRecipient] = useState("finance@example.com");
+  const [email, setEmail] = useState<{ id: string; name: string } | null>(null);
+  const [emailRecipient, setEmailRecipient] = useState("ca.suresh@menonassociates.in");
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   const filteredSales = useMemo(() => {
     if (period === "all") return sales;
@@ -699,32 +701,15 @@ export function GstReports() {
     }, 400);
   };
 
-  const handleExportCsv = (id: string) => {
-    let csv = "";
-    const filename = `${id.toUpperCase()}_${period === "all" ? "Live" : period}.csv`;
-    if (id === "gstr1" || id === "summary") {
-      csv = "Invoice,Party,GSTIN,Date,Taxable,CGST,SGST,IGST,Total\r\n" +
-        filteredSales.map((s) => `"${s.id}","${s.party}","${s.gstin}","${s.date}",${s.taxable},${s.cgst},${s.sgst},${s.igst},${s.total}`).join("\r\n");
-    } else if (id === "gstr2") {
-      csv = "Bill,Supplier,GSTIN,Date,Taxable,CGST,SGST,IGST,Total\r\n" +
-        filteredPurchases.map((b) => `"${b.id}","${b.party}","${b.gstin}","${b.date}",${b.taxable},${b.cgst},${b.sgst},${b.igst},${b.total}`).join("\r\n");
-    } else {
-      csv = "Particulars,Taxable,CGST,SGST,IGST,Net\r\n" +
-        `"Outward taxable supplies",${sum(filteredSales, (x) => x.taxable)},${sum(filteredSales, (x) => x.cgst)},${sum(filteredSales, (x) => x.sgst)},${sum(filteredSales, (x) => x.igst)},${out}\r\n` +
-        `"Eligible Input Tax Credit",${sum(filteredPurchases, (x) => x.taxable)},${sum(filteredPurchases, (x) => x.cgst)},${sum(filteredPurchases, (x) => x.sgst)},${sum(filteredPurchases, (x) => x.igst)},${inp}\r\n` +
-        `"Net Tax Payable",0,0,0,0,${Math.max(0, out - inp)}`;
+  const handleExportCsv = (id: string, format: "xlsx" | "csv" | "pdf" = "xlsx") => {
+    let query = `type=${encodeURIComponent(id)}&format=${format}`;
+    if (period !== "all" && period.includes("-")) {
+      const [y, m] = period.split("-");
+      query += `&year=${encodeURIComponent(y || "")}&month=${encodeURIComponent(String(Number(m) || 1))}`;
     }
-
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(`${filename} exported`);
+    const ext = format;
+    const filename = `${id.toUpperCase()}_${period === "all" ? "Current" : period}.${ext}`;
+    void downloadAuthedFile(`/finance/gstr/export/?${query}`, filename, `Exporting ${id.toUpperCase()} (${ext.toUpperCase()})...`);
   };
 
   const rep = reportTypes.find((r) => r.id === preview);
@@ -738,6 +723,8 @@ export function GstReports() {
           <SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Available Records</SelectItem>
+            <SelectItem value="2026-12">December 2026</SelectItem>
+            <SelectItem value="2026-11">November 2026</SelectItem>
             <SelectItem value="2026-10">October 2026</SelectItem>
             <SelectItem value="2026-09">September 2026</SelectItem>
             <SelectItem value="2026-08">August 2026</SelectItem>
@@ -766,7 +753,7 @@ export function GstReports() {
                 <Button size="sm" variant="outline" disabled={st !== "ready"} onClick={() => handleExportCsv(r.id)}>
                   <Download className="size-4" /> Export
                 </Button>
-                <Button size="sm" variant="ghost" disabled={st !== "ready"} onClick={() => setEmail(r.name)}>
+                <Button size="sm" variant="ghost" disabled={st !== "ready"} onClick={() => setEmail({ id: r.id, name: r.name })}>
                   <Mail className="size-4" /> Email
                 </Button>
               </div>
@@ -827,7 +814,7 @@ export function GstReports() {
       <Dialog open={!!email} onOpenChange={(o) => !o && setEmail(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Email {email}</DialogTitle>
+            <DialogTitle>Email {email?.name}</DialogTitle>
             <DialogDescription>Send the generated report to your accountant or auditor.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
@@ -845,34 +832,60 @@ export function GstReports() {
               <input
                 type="text"
                 readOnly
-                value={`${email} — ${company.name} — ${period}`}
+                value={`${email?.name ?? ""} — ${company.name} — ${period}`}
                 className="mt-1 flex h-9 w-full rounded-md border border-input bg-muted px-3 py-1 text-sm text-muted-foreground"
               />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEmail(null)}>Cancel</Button>
-            <Button onClick={() => {
-              historyStore.set((h) => [
-                {
-                  id: `GX-${Date.now().toString().slice(-4)}`,
-                  file: `${email?.replace(/\s+/g, "-")}_${period}.xlsx`,
-                  report: email || "GST Report",
-                  period,
-                  fy: company.fy,
-                  rows: filteredSales.length + filteredPurchases.length,
-                  size: "24 KB",
-                  recipients: [emailRecipient],
-                  status: "Sent",
-                  by: "Current User",
-                  at: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
-                },
-                ...h,
-              ]);
-              toast.success(`Report ${email} dispatched to ${emailRecipient}`);
-              setEmail(null);
-            }}>
-              Send Email
+            <Button variant="outline" onClick={() => setEmail(null)} disabled={sendingEmail}>Cancel</Button>
+            <Button
+              disabled={sendingEmail || !emailRecipient.trim()}
+              onClick={async () => {
+                if (!email) return;
+                setSendingEmail(true);
+                const recipients = emailRecipient.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+                let year: number | undefined;
+                let month: number | undefined;
+                if (period !== "all" && period.includes("-")) {
+                  const [y, m] = period.split("-");
+                  year = Number(y) || undefined;
+                  month = Number(m) || undefined;
+                }
+                try {
+                  const res = await gstApi.sendEmail({
+                    type: email.id,
+                    ...(year ? { year } : {}),
+                    ...(month ? { month } : {}),
+                    recipients,
+                    subject: `${email.name} — ${company.name} — ${period === "all" ? "Current Period" : period}`,
+                  });
+                  historyStore.set((h) => [
+                    {
+                      id: `GX-${Date.now().toString().slice(-4)}`,
+                      file: res.attachments?.[0] || `${email.name.replace(/\s+/g, "-")}_${period}.xlsx`,
+                      report: email.name,
+                      period: res.period || period,
+                      fy: company.fy,
+                      rows: filteredSales.length + filteredPurchases.length,
+                      size: "Excel",
+                      recipients,
+                      status: "Sent",
+                      by: "Current User",
+                      at: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+                    },
+                    ...h,
+                  ]);
+                  toast.success(res.message || `Report ${email.name} dispatched to ${recipients.join(", ")}`);
+                  setEmail(null);
+                } catch (err: any) {
+                  toast.error(err?.error || err?.message || "Failed to send GST email");
+                } finally {
+                  setSendingEmail(false);
+                }
+              }}
+            >
+              {sendingEmail ? "Sending..." : "Send Email"}
             </Button>
           </DialogFooter>
         </DialogContent>

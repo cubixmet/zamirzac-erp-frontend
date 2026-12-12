@@ -8,7 +8,7 @@ export const TODAY = "2026-09-27";
 export const departments: { id: string; name: string; head: string; location: string; budget: number }[] = [];
 export const designations: { id: string; title: string; dept: string; grade: string; band: [number, number] }[] = [];
 
-export type Employee = { id: string; name: string; initials: string; gender: "Male" | "Female"; dept: string; designation: string; phone: string; email: string; joined: string; joinedIso: string; dob: string; dobIso: string; status: "Active" | "On Leave" | "Probation" | "Resigned"; city: string; address: string; blood: string; pan: string; uan: string; bank: string; account: string; basic: number; hra: number; conveyance: number; special: number; gross: number; manager: string; type: "Full-time" | "Contract"; vehicle: "Two-wheeler" | "Car" | "None" };
+export type Employee = { pk?: number; id: string; name: string; initials: string; gender: "Male" | "Female"; dept: string; designation: string; phone: string; email: string; joined: string; joinedIso: string; dob: string; dobIso: string; status: "Active" | "On Leave" | "Probation" | "Resigned"; city: string; address: string; blood: string; pan: string; uan: string; bank: string; account: string; basic: number; hra: number; conveyance: number; special: number; gross: number; pfApplicable?: boolean; esiApplicable?: boolean; manager: string; type: "Full-time" | "Contract"; vehicle: "Two-wheeler" | "Car" | "None" };
 
 export const employees: Employee[] = [];
 export const activeEmps: Employee[] = [];
@@ -96,7 +96,7 @@ export const getTravelRates = (): { "Two-wheeler": number; Car: number; None: nu
     try {
       const stored = localStorage.getItem("zs_travel_rates");
       if (stored) return JSON.parse(stored);
-    } catch {}
+    } catch { }
   }
   return { ...DEFAULT_RATE };
 };

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, CalendarClock, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, Download, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError, PaginatedResponse } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { cn } from "@/lib/utils";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid, FormGrid } from "@/components/erp/DataTable";
@@ -18,9 +19,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Progress } from "@/components/ui/progress";
 import { inr } from "@/lib/format";
 import {
-  activities, attachments, customerGroups, customerNotes, customerPayments, customers, followUps, invoices, leadStages, leads, quotations, salesReturns, staff,
-  type Customer, type CustomerType, type FollowUp, type Lead,
+  customerPayments, customers, followUps, invoices, leadStages, leads, quotations, salesReturns, staff,
+  type Activity, type Attachment, type Customer, type CustomerType, type FollowUp, type Lead,
 } from "@/data/sales";
+import { currentUser } from "@/lib/user";
 import { AttachmentPanel, Timeline } from "./shared";
 import { QuoteBadge } from "./quote-sections";
 
@@ -36,6 +38,7 @@ function CustomerLink({ c }: { c: Pick<Customer, "id" | "name"> }) {
 export function CrmDashboard() {
   const [liveLeads, setLiveLeads] = useState<Lead[]>(leads);
   const [liveFollowUps, setLiveFollowUps] = useState<FollowUp[]>(followUps);
+  const [liveActivities, setLiveActivities] = useState<Activity[]>([]);
   const [liveCustCount, setLiveCustCount] = useState<number>(customers.length);
   const [liveActiveCount, setLiveActiveCount] = useState<number>(customers.filter((c) => c.status === "Active").length);
 
@@ -44,7 +47,8 @@ export function CrmDashboard() {
       api.get<any>("/sales/leads/").catch(() => null),
       api.get<any>("/sales/follow-ups/").catch(() => null),
       api.get<any>("/parties/customers/").catch(() => null),
-    ]).then(([leadsRes, fuRes, custRes]) => {
+      api.get<any>("/sales/activities/?limit=8").catch(() => null),
+    ]).then(([leadsRes, fuRes, custRes, actRes]) => {
       if (leadsRes) {
         const list = Array.isArray(leadsRes) ? leadsRes : (leadsRes?.results ?? []);
         setLiveLeads(list.map((l: any) => ({
@@ -80,6 +84,10 @@ export function CrmDashboard() {
         setLiveCustCount(list.length);
         setLiveActiveCount(list.filter((c: any) => (c.status || "Active") === "Active").length);
       }
+      if (actRes) {
+        const list = Array.isArray(actRes) ? actRes : (actRes?.results ?? []);
+        setLiveActivities(list);
+      }
     });
   }, []);
 
@@ -97,7 +105,7 @@ export function CrmDashboard() {
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel title="Recent customer activity" className="xl:col-span-2" actions={<Button variant="ghost" size="sm" asChild><Link to="/crm/$section" params={{ section: "activities" }}>View all</Link></Button>}>
-          <Timeline items={activities.slice(0, 8)} />
+          <Timeline items={liveActivities.slice(0, 8)} />
         </Panel>
         <div className="space-y-4">
           <Panel title="Pipeline">
@@ -122,9 +130,15 @@ export function CrmDashboard() {
   );
 }
 
-function customerForm(c: Customer | null) {
+function customerForm(c: Customer | null, groupOptions: string[] = []) {
+  const mergedGroups = Array.from(
+    new Set([
+      ...(groupOptions.length ? groupOptions : ["General"]),
+      ...(c?.group ? [c.group] : []),
+    ])
+  );
   return <FormGrid fields={[
-    { label: "Customer name", value: c?.name, wide: true }, { label: "Type", value: c?.type, options: [...types] }, { label: "Group", value: c?.group, options: customerGroups.map((g) => g.name) },
+    { label: "Customer name", value: c?.name, wide: true }, { label: "Type", value: c?.type, options: [...types] }, { label: "Group", value: c?.group, options: mergedGroups },
     { label: "Contact person", value: c?.contact }, { label: "Phone", value: c?.phone }, { label: "Email", value: c?.email, type: "email", wide: true },
     { label: "Address", value: c?.address, wide: true }, { label: "GSTIN", value: c?.gstin ?? "" }, { label: "Credit limit (₹)", value: c?.creditLimit, type: "number" },
   ]} />;
@@ -133,6 +147,7 @@ function customerForm(c: Customer | null) {
 export function Customers() {
   const [view, setView] = useState<"table" | "cards">("table");
   const [customerRows, setCustomerRows] = useState<(Customer & { backendId?: number })[]>([]);
+  const [groupOptions, setGroupOptions] = useState<string[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
@@ -205,6 +220,12 @@ export function Customers() {
 
   useEffect(() => {
     fetchCustomers(page, pageSize, searchQuery, selectedType, selectedStatus);
+    api.get<any>("/parties/customer-groups/", { page_size: 200 })
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setGroupOptions(list.map((g: any) => g.name).filter(Boolean));
+      })
+      .catch(() => {});
     return () => {
       abortControllerRef.current?.abort();
     };
@@ -280,10 +301,10 @@ export function Customers() {
   return (
     <>
       <SectionHeader title="Customers" description="Schools, colleges, institutions, businesses, distributors and individual customers."
-        actions={<div className="flex rounded-md border border-border p-0.5">
+        actions={<><ExportButtons exportEndpoint="/parties/customers/export/" filenamePrefix="customers" moduleName="CRM" /><div className="flex rounded-md border border-border p-0.5">
           <Button size="sm" variant={view === "table" ? "default" : "ghost"} className="h-7" onClick={() => setView("table")} aria-label="Table view"><List className="size-4" /></Button>
           <Button size="sm" variant={view === "cards" ? "default" : "ghost"} className="h-7" onClick={() => setView("cards")} aria-label="Card view"><LayoutGrid className="size-4" /></Button>
-        </div>} />
+        </div></>} />
       <div className="flex flex-wrap gap-2">
         <span className="rounded-md border border-border bg-card px-2.5 py-1 text-xs">
           <span className="font-medium">{totalCount}</span> <M>Total registered</M>
@@ -326,7 +347,7 @@ export function Customers() {
           }}
           search={(c) => `${c.name} ${c.contact} ${c.phone} ${c.email} ${c.city} ${c.gstin ?? ""}`} searchPlaceholder="Search name, contact, phone, city or GSTIN"
           filters={[{ label: "Types", get: (c) => c.type }, { label: "Status", get: (c) => c.status }]}
-          createLabel="New customer" form={customerForm}
+          createLabel="New customer" form={(c) => customerForm(c, groupOptions)}
           onRowClick={(c) => nav({ to: "/crm/customer/$id", params: { id: c.id } })}
           onSave={handleSaveCustomer}
           onDelete={handleDeleteCustomer}
@@ -580,8 +601,8 @@ export function Leads() {
                       variant="secondary"
                       className="flex-1"
                       onClick={() => {
-                        toast.info("Opening Quotations module");
-                        nav({ to: "/quotations" });
+                        toast.info("Opening quotation builder");
+                        nav({ to: "/quotations/$section", params: { section: "create" } });
                         setOpen(null);
                       }}
                     >
@@ -723,31 +744,274 @@ export function FollowUps() {
 }
 
 export function Activities() {
+  const [items, setItems] = useState<Activity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useState("all");
   const [q, setQ] = useState("");
-  const shown = activities.filter((a) => (kind === "all" || a.kind === kind) && `${a.text} ${a.customer}`.toLowerCase().includes(q.toLowerCase()));
+  const abortRef = useRef<AbortController | null>(null);
+
+  const fetchActivities = async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.get<any>(
+        "/sales/activities/",
+        { limit: 150 },
+        { signal: controller.signal }
+      );
+      const list = Array.isArray(res) ? res : (res?.results ?? []);
+      setItems(list);
+    } catch (err: any) {
+      if (err?.name === "AbortError" || controller.signal.aborted) return;
+      console.error("Failed to load CRM activities:", err);
+      setError(err?.message || "Failed to load CRM activities");
+    } finally {
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    void fetchActivities();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const shown = items.filter(
+    (a) =>
+      (kind === "all" || a.kind === kind) &&
+      `${a.text} ${a.customer} ${a.by}`.toLowerCase().includes(q.toLowerCase())
+  );
+
   return (
     <>
-      <SectionHeader title="Activities" description="Every call, message, quotation, sale and payment in one feed." actions={<ExportButtons />} />
+      <SectionHeader
+        title="Activities"
+        description="Every call, message, quotation, sale and payment in one feed."
+        actions={
+          <ExportButtons
+            exportEndpoint="/sales/activities/export/"
+            filenamePrefix="crm_activities"
+            moduleName="CRM"
+          />
+        }
+      />
       <div className="flex flex-wrap gap-2 rounded-lg border border-border bg-card p-3">
-        <div className="relative min-w-52 flex-1"><Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search activity or customer" className="h-9 pl-8" /></div>
-        <Select value={kind} onValueChange={setKind}><SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All activity types</SelectItem>{["Call", "Message", "Email", "Quotation", "Sale", "Payment", "Follow-up", "Note"].map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select>
+        <div className="relative min-w-52 flex-1">
+          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search activity or customer" className="h-9 pl-8" />
+        </div>
+        <Select value={kind} onValueChange={setKind}>
+          <SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All activity types</SelectItem>
+            {["Call", "Message", "Email", "Quotation", "Sale", "Payment", "Follow-up", "Note"].map((k) => (
+              <SelectItem key={k} value={k}>{k}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
-      <Panel>{shown.length ? <Timeline items={shown} /> : <EmptyState title="No activity matches" description="Clear the filters to see everything." />}</Panel>
+      {error ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center text-sm text-destructive">
+          <p className="font-medium">{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => void fetchActivities()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      <Panel>
+        {loading ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">Loading CRM activities...</div>
+        ) : shown.length ? (
+          <Timeline items={shown} />
+        ) : (
+          <EmptyState
+            title={items.length ? "No activity matches" : "No activity recorded yet"}
+            description={
+              items.length
+                ? "Clear the filters to see everything."
+                : "Calls, follow-ups, quotations, invoices, and payments will appear here automatically."
+            }
+          />
+        )}
+      </Panel>
     </>
   );
 }
 
-type Group = (typeof customerGroups)[number];
+type Group = {
+  id: string;
+  backendId: number;
+  name: string;
+  priceList: string;
+  terms: string;
+  customers: number;
+  sales: number;
+  outstanding: number;
+  memberCustomers: { id: number; code: string; name: string }[];
+};
+
 export function CustomerGroups() {
+  const [groupRows, setGroupRows] = useState<Group[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const fetchGroups = async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+
+    try {
+      const res = await api.get<any>(
+        "/parties/customer-groups/",
+        { page_size: 200 },
+        { signal: controller.signal }
+      );
+      const list = Array.isArray(res) ? res : (res?.results ?? []);
+      const mapped: Group[] = list.map((g: any) => ({
+        id: g.name || `GRP-${g.id}`,
+        backendId: Number(g.id),
+        name: g.name,
+        priceList: g.price_list || "Standard",
+        terms: g.payment_terms || "30 days",
+        customers: Number(g.customer_count) || 0,
+        sales: Number(g.total_sales) || 0,
+        outstanding: Number(g.outstanding) || 0,
+        memberCustomers: Array.isArray(g.customers) ? g.customers : [],
+      }));
+      setGroupRows(mapped);
+    } catch (err: any) {
+      if (err?.name === "AbortError" || controller.signal.aborted) return;
+      console.error("Failed to load customer groups:", err);
+      setError(err?.message || "Failed to load customer groups from backend");
+    }
+  };
+
+  useEffect(() => {
+    void fetchGroups();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleSaveGroup = async (data: Record<string, any>, existing: Group | null) => {
+    const name = String(data["Group name"] || "").trim();
+    if (!name) {
+      toast.error("Please enter a group name");
+      return false;
+    }
+    const payload = {
+      name,
+      price_list: String(data["Price list"] || "").trim() || "Standard",
+      payment_terms: String(data["Payment terms"] || "30 days"),
+    };
+
+    try {
+      if (existing?.backendId) {
+        await api.patch(`/parties/customer-groups/${existing.backendId}/`, payload);
+        toast.success(`Customer group "${payload.name}" updated`);
+      } else {
+        await api.post("/parties/customer-groups/", payload);
+        toast.success(`Customer group "${payload.name}" created`);
+      }
+      await fetchGroups();
+      return true;
+    } catch (err: any) {
+      const errorMsg = err?.fieldErrors
+        ? Object.entries(err.fieldErrors)
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join("; ")
+        : err?.message || "Failed to save customer group";
+      toast.error(errorMsg);
+      return false;
+    }
+  };
+
+  const handleDeleteGroup = async (g: Group) => {
+    try {
+      if (g.backendId) {
+        await api.delete(`/parties/customer-groups/${g.backendId}/`);
+      }
+      await fetchGroups();
+      return true;
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete customer group");
+      return false;
+    }
+  };
+
   return (
     <>
-      <SectionHeader title="Customer groups" description="Group customers for price lists, payment terms and reporting." />
-      <DataTable<Group> rows={customerGroups} getId={(g) => g.id} entity="group" removeLabel="Delete" search={(g) => g.name} createLabel="New group"
-        form={(g) => <FormGrid fields={[{ label: "Group name", value: g?.name, wide: true }, { label: "Price list", value: g?.priceList }, { label: "Payment terms", value: g?.terms, options: ["Advance", "15 days", "30 days", "45 days"] }]} />}
+      <SectionHeader
+        title="Customer groups"
+        description="Group customers for price lists, payment terms and reporting."
+        actions={
+          <ExportButtons
+            exportEndpoint="/parties/customer-groups/export/"
+            filenamePrefix="customer_groups"
+            moduleName="CRM"
+          />
+        }
+      />
+      {error ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center text-sm text-destructive">
+          <p className="font-medium">{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => void fetchGroups()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      <DataTable<Group>
+        rows={groupRows}
+        getId={(g) => g.id}
+        entity="group"
+        removeLabel="Delete"
+        search={(g) => `${g.name} ${g.priceList} ${g.terms}`}
+        filters={[{ label: "Terms", get: (g) => g.terms }]}
+        createLabel="New group"
+        onSave={handleSaveGroup}
+        onDelete={handleDeleteGroup}
+        form={(g) => (
+          <FormGrid
+            fields={[
+              { label: "Group name", value: g?.name, wide: true, required: true },
+              { label: "Price list", value: g?.priceList ?? "Standard" },
+              { label: "Payment terms", value: g?.terms ?? "30 days", options: ["Advance", "15 days", "30 days", "45 days"] },
+            ]}
+          />
+        )}
         detail={(g) => (
-          <div className="space-y-3"><DetailGrid items={[["Customers", String(g.customers)], ["Price list", g.priceList], ["Terms", g.terms], ["Sales", inr(g.sales)]]} />
-            <ul className="divide-y divide-border rounded-md border border-border text-sm">{customers.filter((c) => c.group === g.name).map((c) => <li key={c.id} className="px-3 py-2"><CustomerLink c={c} /></li>)}</ul></div>
+          <div className="space-y-3">
+            <DetailGrid
+              items={[
+                ["Customers", String(g.customers)],
+                ["Price list", g.priceList],
+                ["Terms", g.terms],
+                ["Sales", inr(g.sales)],
+                ["Outstanding", inr(g.outstanding)],
+              ]}
+            />
+            {g.memberCustomers.length > 0 ? (
+              <ul className="divide-y divide-border rounded-md border border-border text-sm">
+                {g.memberCustomers.map((c) => (
+                  <li key={c.id} className="px-3 py-2">
+                    <Link to="/crm/customer/$id" params={{ id: c.code }} className="font-medium text-accent hover:underline">
+                      {c.name} <span className="text-xs text-muted-foreground">({c.code})</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">No customers assigned to this group yet.</p>
+            )}
+          </div>
         )}
         columns={[
           { key: "name", header: "Group", sort: (g) => g.name, render: (g) => <span className="font-medium">{g.name}</span> },
@@ -756,25 +1020,75 @@ export function CustomerGroups() {
           { key: "terms", header: "Terms", className: "hidden md:table-cell", render: (g) => <M>{g.terms}</M> },
           { key: "sales", header: "Sales", align: "right", sort: (g) => g.sales, render: (g) => inr(g.sales) },
           { key: "out", header: "Outstanding", align: "right", sort: (g) => g.outstanding, render: (g) => inr(g.outstanding) },
-        ]} />
+        ]}
+      />
     </>
   );
 }
 
 export function CustomerDetail({ id }: { id: string }) {
   const [c, setC] = useState<Customer | null>(null);
+  const [custBackendId, setCustBackendId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-  const [notes, setNotes] = useState(customerNotes);
+  const [notes, setNotes] = useState<{ id: string; by: string; when: string; iso: string; text: string }[]>([]);
   const [draft, setDraft] = useState("");
   const [customMsg, setCustomMsg] = useState("");
   const [custInvoices, setCustInvoices] = useState<any[]>([]);
   const [custPayments, setCustPayments] = useState<any[]>([]);
+  const [custQuotations, setCustQuotations] = useState<any[]>([]);
+  const [custFollowUps, setCustFollowUps] = useState<FollowUp[]>([]);
+  const [custAttachments, setCustAttachments] = useState<Attachment[]>([]);
+  const [uploadingAtt, setUploadingAtt] = useState(false);
+  const [custActivities, setCustActivities] = useState<Activity[]>([]);
+
+  const loadCustomerSubresources = (rawId: number, rawCode: string, custName: string) => {
+    Promise.all([
+      api.get<any>(`/sales/invoices/?customer=${rawId}`),
+      api.get<any>(`/sales/payments/?customer=${rawId}`),
+      api.get<any>(`/sales/quotations/?customer=${rawId}&page_size=100`).catch(() => null),
+      api.get<any>(`/sales/activities/?customer=${encodeURIComponent(rawCode)}&limit=100`).catch(() => null),
+      api.get<any>(`/sales/followups/?q=${encodeURIComponent(custName)}&page_size=100`).catch(() => null),
+      api.get<any>(`/sales/attachments/?customer=${rawId}&page_size=100`).catch(() => null),
+    ])
+      .then(([invRes, payRes, qtRes, actRes, fuRes, attRes]) => {
+        const liveInvs = Array.isArray(invRes) ? invRes : (invRes?.results ?? []);
+        const livePays = Array.isArray(payRes) ? payRes : (payRes?.results ?? []);
+        const liveQts = qtRes ? (Array.isArray(qtRes) ? qtRes : (qtRes?.results ?? [])) : [];
+        const liveActs = actRes ? (Array.isArray(actRes) ? actRes : (actRes?.results ?? [])) : [];
+        const liveFus = fuRes ? (Array.isArray(fuRes) ? fuRes : (fuRes?.results ?? [])) : [];
+        const liveAtts = attRes ? (Array.isArray(attRes) ? attRes : (attRes?.results ?? [])) : [];
+        const totSales = sum(liveInvs, (i: any) => Number(i.total_amount) || 0);
+        const totPaid = sum(liveInvs, (i: any) => Number(i.received_amount) || 0);
+        const totBal = sum(liveInvs, (i: any) => Number(i.balance_amount) || 0);
+        setC((prev) => (prev ? { ...prev, totalSales: totSales, paid: totPaid, outstanding: totBal } : prev));
+        setCustInvoices(liveInvs);
+        setCustPayments(livePays);
+        setCustQuotations(liveQts);
+        setCustActivities(liveActs);
+        setCustFollowUps(liveFus.filter((f: any) => String(f.customer || "").toLowerCase() === custName.toLowerCase()));
+        setCustAttachments(
+          liveAtts.map((x: any) => ({
+            id: String(x.id),
+            name: x.name,
+            type: (x.file_type || "PDF") as Attachment["type"],
+            size: x.file_size || "—",
+            uploaded: x.created_at ? new Date(x.created_at).toLocaleDateString() : "—",
+            by: x.uploaded_by || currentUser.name,
+            record: x.record_ref || rawCode,
+            category: x.category || "Customer",
+            customer: x.customer_name || custName,
+          })),
+        );
+      })
+      .catch(() => { });
+  };
 
   useEffect(() => {
     setLoading(true);
     api.get<any>(`/parties/customers/${id}/`)
       .then((raw) => {
         if (raw) {
+          setCustBackendId(raw.id);
           const mapped: Customer = {
             id: raw.code || `CUS-${raw.id}`,
             name: raw.name,
@@ -797,23 +1111,7 @@ export function CustomerDetail({ id }: { id: string }) {
             owner: raw.owner_name || "Sales",
           };
           setC(mapped);
-
-          // Fetch customer's real sales invoices and payments
-          Promise.all([
-            api.get<any>(`/sales/invoices/?customer=${raw.id}`),
-            api.get<any>(`/sales/payments/?customer=${raw.id}`),
-          ])
-            .then(([invRes, payRes]) => {
-              const liveInvs = Array.isArray(invRes) ? invRes : (invRes?.results ?? []);
-              const livePays = Array.isArray(payRes) ? payRes : (payRes?.results ?? []);
-              const totSales = sum(liveInvs, (i: any) => Number(i.total_amount) || 0);
-              const totPaid = sum(liveInvs, (i: any) => Number(i.received_amount) || 0);
-              const totBal = sum(liveInvs, (i: any) => Number(i.balance_amount) || 0);
-              setC((prev) => (prev ? { ...prev, totalSales: totSales, paid: totPaid, outstanding: totBal } : prev));
-              setCustInvoices(liveInvs);
-              setCustPayments(livePays);
-            })
-            .catch(() => { });
+          loadCustomerSubresources(raw.id, raw.code, raw.name);
         }
       })
       .catch(() => {
@@ -843,16 +1141,25 @@ export function CustomerDetail({ id }: { id: string }) {
       amount: Number(p.amount) || 0,
       status: p.status,
     }));
+    const qtsMapped = custQuotations.map((q: any) => ({
+      id: q.code || `QT-${q.id}`,
+      date: q.quotation_date || "—",
+      iso: q.quotation_date || new Date().toISOString().slice(0, 10),
+      validTill: q.valid_till || q.quotation_date || "—",
+      total: Number(q.total_amount) || 0,
+      status: q.status || "Draft",
+      owner: q.assigned_owner_name || "Sales Team",
+    }));
     return {
       inv: invMapped,
       pays: paysMapped,
-      qts: quotations.filter((q) => q.customerId === c.id),
+      qts: qtsMapped,
       rets: salesReturns.filter((r) => r.customer === c.name),
-      acts: activities.filter((a) => a.customerId === c.id),
-      fus: followUps.filter((f) => f.customer === c.name),
-      files: attachments.filter((a) => a.customer === c.name),
+      acts: custActivities.filter((a) => !["Sale", "Payment"].includes(a.kind)),
+      fus: custFollowUps,
+      files: custAttachments,
     };
-  }, [c, custInvoices, custPayments]);
+  }, [c, custInvoices, custPayments, custQuotations, custActivities, custFollowUps, custAttachments]);
 
   if (loading) {
     return <div className="p-8 text-center text-sm text-muted-foreground">Loading customer details...</div>;
@@ -864,17 +1171,58 @@ export function CustomerDetail({ id }: { id: string }) {
   const timeline = [
     ...data.acts,
     ...data.inv.map((i) => ({ id: i.id, kind: "Sale", when: `${i.date}, 10:00`, iso: i.iso, text: `Invoice ${i.id} · ${inr(i.grand)}`, by: i.salesperson })),
-    ...data.pays.map((p) => ({ id: p.id, kind: "Payment", when: `${p.date}, 15:00`, iso: p.iso, text: `${p.mode} payment ${inr(p.amount)} against ${p.invoice}`, by: "Anoop Krishnan" })),
+    ...data.pays.map((p) => ({ id: p.id, kind: "Payment", when: `${p.date}, 15:00`, iso: p.iso, text: `${p.mode} payment ${inr(p.amount)} against ${p.invoice}`, by: "Accounts" })),
     ...data.qts.map((q) => ({ id: q.id, kind: "Quotation", when: `${q.date}, 11:00`, iso: q.iso, text: `Quotation ${q.id} · ${q.status}`, by: q.owner })),
     ...data.fus.map((f) => ({ id: f.id, kind: "Follow-up", when: `${f.date}`, iso: f.iso, text: `${f.type}: ${f.notes}`, by: f.assigned })),
-    ...notes.map((n) => ({ id: n.id, kind: "Note", when: n.when, iso: "2026-09-2" + (n.id === "N1" ? "2" : "0"), text: n.text, by: n.by })),
+    ...notes.map((n) => ({ id: n.id, kind: "Note", when: n.when, iso: n.iso, text: n.text, by: n.by })),
   ].sort((a, b) => b.iso.localeCompare(a.iso));
-  const comms = [
-    { id: "m1", ch: "WhatsApp", icon: MessageCircle, text: "Card proof shared — please confirm spelling of student names.", when: "25 Sep 2026, 11:42", dir: "out" },
-    { id: "m2", ch: "WhatsApp", icon: MessageCircle, text: "Approved. Please proceed with printing 👍", when: "25 Sep 2026, 14:05", dir: "in" },
-    { id: "m3", ch: "Email", icon: Mail, text: `Invoice ${data.inv[0]?.id ?? "INV-2630"} and delivery challan attached.`, when: "22 Sep 2026, 17:20", dir: "out" },
-    { id: "m4", ch: "Call", icon: Phone, text: "Asked for revised delivery date before Onam holidays.", when: "19 Sep 2026, 10:15", dir: "in" },
-  ];
+
+  const comms = custActivities
+    .filter((a) => a.kind === "Message" || a.kind === "Email")
+    .map((a) => ({
+      id: a.id,
+      ch: a.kind === "Message" ? "WhatsApp" : "Email",
+      icon: a.kind === "Message" ? MessageCircle : Mail,
+      text: a.text,
+      when: a.when,
+      dir: "out" as const,
+    }));
+
+  const handleUploadAttachments = async (files: FileList) => {
+    if (!custBackendId || !c) return;
+    setUploadingAtt(true);
+    try {
+      for (const f of Array.from(files)) {
+        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : ["xls", "xlsx", "csv"].includes(ext) ? "Excel" : ext === "zip" ? "ZIP" : "Word";
+        await api.post("/sales/attachments/", {
+          name: f.name,
+          file_type: fileType,
+          file_size: `${Math.max(0.1, f.size / 1048576).toFixed(1)} MB`,
+          category: "Customer",
+          customer: custBackendId,
+          record_ref: c.id,
+          uploaded_by: currentUser.name,
+        });
+      }
+      toast.success(`Attached ${files.length} file(s) to ${c.name}`);
+      loadCustomerSubresources(custBackendId, c.id, c.name);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save attachment");
+    } finally {
+      setUploadingAtt(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (attId: string) => {
+    try {
+      await api.delete(`/sales/attachments/${attId}/`);
+      toast.success("Attachment removed");
+      if (custBackendId && c) loadCustomerSubresources(custBackendId, c.id, c.name);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete attachment");
+    }
+  };
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -886,7 +1234,20 @@ export function CustomerDetail({ id }: { id: string }) {
             <p className="text-sm text-muted-foreground">{c.type} · {c.group} · customer since {c.since}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void downloadAuthedFile(
+                `/parties/customers/${encodeURIComponent(id)}/statement-pdf/`,
+                `${c.id || id}_statement.pdf`,
+                "Downloading customer statement PDF...",
+              )
+            }
+          >
+            <Download className="size-4" /> Statement PDF
+          </Button>
           <Button variant="outline" size="sm" asChild>
             <a href={`tel:${c.phone}`}><Phone className="size-4" /> Call</a>
           </Button>
@@ -930,16 +1291,20 @@ export function CustomerDetail({ id }: { id: string }) {
           </Tabs>
         </TabsContent>
         <TabsContent value="communication" className="mt-4 grid gap-4 xl:grid-cols-3">
-          <Panel title="Messages & emails" className="xl:col-span-2" description="WhatsApp and email sending will work once those services are connected.">
-            <ul className="space-y-3">
-              {comms.map((m) => (
-                <li key={m.id} className={cn("flex", m.dir === "out" ? "justify-end" : "justify-start")}>
-                  <div className={cn("max-w-md rounded-lg px-3 py-2 text-sm", m.dir === "out" ? "bg-primary text-primary-foreground" : "bg-muted")}>
-                    <p className="mb-0.5 flex items-center gap-1 text-[11px] opacity-75"><m.icon className="size-3" />{m.ch} · {m.when}</p>{m.text}
-                  </div>
-                </li>
-              ))}
-            </ul>
+          <Panel title="Messages & emails" className="xl:col-span-2" description="Live WhatsApp and email dispatch logs for this customer (Quick reply opens WhatsApp Web).">
+            {comms.length === 0 ? (
+              <EmptyState title="No messages or emails logged yet" description="Dispatched invoices, payment receipts, and reminders for this customer appear here." />
+            ) : (
+              <ul className="space-y-3">
+                {comms.map((m) => (
+                  <li key={m.id} className={cn("flex", m.dir === "out" ? "justify-end" : "justify-start")}>
+                    <div className={cn("max-w-md rounded-lg px-3 py-2 text-sm", m.dir === "out" ? "bg-primary text-primary-foreground" : "bg-muted")}>
+                      <p className="mb-0.5 flex items-center gap-1 text-[11px] opacity-75"><m.icon className="size-3" />{m.ch} · {m.when}</p>{m.text}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="mt-4 flex gap-2">
               <Input
                 placeholder="Type a WhatsApp message…"
@@ -970,13 +1335,13 @@ export function CustomerDetail({ id }: { id: string }) {
           </Panel>
           <div className="space-y-4">
             <Panel title="Notes">
-              <div className="space-y-2"><Textarea rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a note" /><Button size="sm" disabled={!draft.trim()} onClick={() => { setNotes([{ id: `N${Date.now()}`, by: "Anoop Krishnan", when: "27 Sep 2026", text: draft }, ...notes]); setDraft(""); toast.success("Note added"); }}><StickyNote className="size-4" /> Add note</Button></div>
+              <div className="space-y-2"><Textarea rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a session note" /><Button size="sm" disabled={!draft.trim()} onClick={() => { setNotes([{ id: `N${Date.now()}`, by: currentUser.name, when: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }), iso: new Date().toISOString().slice(0, 10), text: draft }, ...notes]); setDraft(""); toast.success("Note added to timeline"); }}><StickyNote className="size-4" /> Add note</Button></div>
               <ul className="mt-4 space-y-3">{notes.map((n) => <li key={n.id} className="rounded-md bg-muted/50 p-2.5 text-sm"><p>{n.text}</p><p className="mt-1 text-xs text-muted-foreground">{n.by} · {n.when}</p></li>)}</ul>
             </Panel>
             <Panel title="Follow-ups">{data.fus.length ? <ul className="space-y-2 text-sm">{data.fus.map((f) => <li key={f.id} className="flex justify-between gap-2"><span>{f.type} — {f.notes}</span><span className="shrink-0 text-xs text-muted-foreground">{f.date}</span></li>)}</ul> : <p className="text-sm text-muted-foreground">No follow-ups scheduled.</p>}</Panel>
           </div>
         </TabsContent>
-        <TabsContent value="attachments" className="mt-4"><AttachmentPanel items={data.files} /></TabsContent>
+        <TabsContent value="attachments" className="mt-4"><AttachmentPanel items={data.files} uploading={uploadingAtt} onUpload={handleUploadAttachments} onDelete={handleDeleteAttachment} /></TabsContent>
         <TabsContent value="timeline" className="mt-4"><Panel title="Activity timeline"><Timeline items={timeline} /></Panel></TabsContent>
       </Tabs>
     </>

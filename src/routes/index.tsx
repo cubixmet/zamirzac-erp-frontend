@@ -16,6 +16,7 @@ import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr } from "@/lib/format";
+import { downloadTabularExport } from "@/lib/download";
 import { APP_TITLE } from "@/config/company";
 import { CalendarCheck, ClipboardCheck, ReceiptText, UsersRound } from "lucide-react";
 import { appealsStore, useStoreValue } from "@/data/self-attendance";
@@ -160,7 +161,23 @@ function Dashboard() {
         actions={
           canViewFinance ? (
             <>
-              <Button variant="outline" size="sm" onClick={() => window.print()}><Download className="size-4" /> Download report</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void downloadTabularExport({
+                    module: "Reports",
+                    format: "pdf",
+                    title: "Business Overview Summary",
+                    subtitle: `${company.name} · ${periodLabel[period]}`,
+                    headers: ["Metric", "Amount", "Context"],
+                    rows: kpis.map((item) => [item.label, inr(item.value), item.hint || "Live ERP"]),
+                    filename: `business_overview_${new Date().toISOString().slice(0, 10)}`,
+                  })
+                }
+              >
+                <Download className="size-4" /> Download PDF
+              </Button>
               <Button size="sm" asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}><Plus className="size-4" /> New invoice</Link></Button>
             </>
           ) : (

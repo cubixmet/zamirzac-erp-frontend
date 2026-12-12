@@ -90,7 +90,7 @@ export function useLiveEmployees() {
     return activeEmps;
   });
 
-  useEffect(() => {
+  const fetchEmployees = () => {
     if (!canViewEmployees) {
       const user = getStoredUser();
       if (user) {
@@ -155,7 +155,7 @@ export function useLiveEmployees() {
             pan: e.pan || "",
             uan: e.uan || "",
             bank: e.bank_name || "",
-            account: e.account_number || "",
+            account: e.account_number_masked || "",
             basic: Number(e.basic_salary) || 0,
             hra: Number(e.hra) || 0,
             conveyance: Number(e.conveyance) || 0,
@@ -169,6 +169,10 @@ export function useLiveEmployees() {
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchEmployees();
   }, [canViewEmployees]);
 
   const getEmp = (idOrCode: string): Employee => {
@@ -181,7 +185,7 @@ export function useLiveEmployees() {
     return empById(idOrCode);
   };
 
-  return { employees, getEmp };
+  return { employees, getEmp, reload: fetchEmployees };
 }
 
 export function useLiveLeaveTypes() {
@@ -299,7 +303,7 @@ export function AttendanceDashboard() {
 
   return (
     <>
-      <SectionHeader title="Attendance dashboard" description={`${todayLabel} · live biometric and mobile check-ins`} actions={<ExportButtons />} />
+      <SectionHeader title="Attendance dashboard" description={`${todayLabel} · live biometric and mobile check-ins`} actions={<ExportButtons exportEndpoint="/hr/attendance/export/" filenamePrefix="attendance_records" moduleName="Attendance" />} />
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {statuses.map((s) => (
           <KpiCard key={s} label={s} value={String(todayRecords.filter((a) => a.status === s).length)} hint="Today" />
