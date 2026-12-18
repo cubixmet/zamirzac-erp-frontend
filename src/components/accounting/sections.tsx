@@ -20,6 +20,18 @@ import { api } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
+const listOf = (res: any): any[] => (Array.isArray(res) ? res : (res?.results ?? []));
+/** Loads every page of a paginated list endpoint (the API caps page_size at 100). */
+async function fetchAll(endpoint: string, params: Record<string, any> = {}): Promise<any> {
+  const out: any[] = [];
+  for (let page = 1; page <= 200; page++) {
+    const res = await api.get<any>(endpoint, { ...params, page, page_size: 100 });
+    if (Array.isArray(res)) return res;
+    out.push(...listOf(res));
+    if (!res?.next) break;
+  }
+  return out;
+}
 const lakh = (n: number) => `₹${(n / 100000).toFixed(2)} L`;
 const Muted = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground">{children}</span>;
 const accountNames: string[] = [];
@@ -34,10 +46,10 @@ export function AccountsOverview() {
 
   useEffect(() => {
     Promise.allSettled([
-      api.get<any>("/finance/bank-accounts/"),
-      api.get<any>("/finance/cash-accounts/"),
-      api.get<any>("/finance/accounts/"),
-      api.get<any>("/finance/journal-entries/"),
+      fetchAll("/finance/bank-accounts/"),
+      fetchAll("/finance/cash-accounts/"),
+      fetchAll("/finance/accounts/"),
+      api.get<any>("/finance/journal-entries/", { page_size: 6 }),
     ]).then(([banksRes, cashRes, accsRes, jnlRes]) => {
       if (banksRes.status === "fulfilled") {
         const list = Array.isArray(banksRes.value) ? banksRes.value : (banksRes.value?.results ?? []);
@@ -101,7 +113,7 @@ export function AccountsOverview() {
   const inc = sum(accList.filter((a) => a.type === "Income"), (a) => a.current);
   const exp = sum(accList.filter((a) => a.type === "Expenses"), (a) => a.current);
   const receivables = sum(accList.filter((a) => a.code === "1200" || a.name.toLowerCase().includes("debtor") || a.name.toLowerCase().includes("receivable")), (a) => a.current);
-  const payables = sum(accList.filter((a) => a.code === "2100" || a.name.toLowerCase().includes("creditor") || a.name.toLowerCase().includes("payable")), (a) => a.current);
+  const payables = sum(accList.filter((a) => a.code === "2110" || a.name.toLowerCase().includes("creditor")), (a) => a.current);
   const quick = [
     { label: "Record receipt", slug: "receipts" }, { label: "Record payment", slug: "payments" },
     { label: "New journal entry", slug: "journal-entries" }, { label: "Add expense", slug: "expenses" },
@@ -618,7 +630,7 @@ export function JournalEntries() {
   };
 
   useEffect(() => {
-    api.get<any>("/finance/accounts/", { page_size: 100 })
+    fetchAll("/finance/accounts/")
       .then((accRes) => {
         const accList = Array.isArray(accRes) ? accRes : (accRes?.results ?? []);
         const nonGroups = accList.filter((a: any) => !a.is_group).map((a: any) => `${a.code} · ${a.name}`);
@@ -792,9 +804,9 @@ export function CashBank() {
 
   const fetchAccounts = () => {
     Promise.allSettled([
-      api.get<any>("/finance/bank-accounts/"),
-      api.get<any>("/finance/cash-accounts/"),
-      api.get<any>("/finance/journal-entries/"),
+      fetchAll("/finance/bank-accounts/"),
+      fetchAll("/finance/cash-accounts/"),
+      fetchAll("/finance/journal-entries/"),
     ]).then(([banksRes, cashRes, jnlRes]) => {
       let bNames: string[] = [];
       let cNames: string[] = [];
@@ -1038,10 +1050,10 @@ export function Receipts() {
 
   const fetchReceipts = () => {
     Promise.allSettled([
-      api.get<any>("/sales/payments/"),
-      api.get<any>("/sales/customers/"),
-      api.get<any>("/finance/bank-accounts/"),
-      api.get<any>("/finance/cash-accounts/"),
+      fetchAll("/sales/payments/"),
+      fetchAll("/sales/customers/"),
+      fetchAll("/finance/bank-accounts/"),
+      fetchAll("/finance/cash-accounts/"),
     ]).then(([payRes, custRes, bankRes, cashRes]) => {
       if (payRes.status === "fulfilled") {
         const list = Array.isArray(payRes.value) ? payRes.value : (payRes.value?.results ?? []);
@@ -1145,48 +1157,59 @@ type Payment = {
   account: string;
   amount: number;
   status: "Completed" | "Pending" | "Void";
+  source: string;
 };
+
+// Payment vouchers are posted automatically by Purchase (bill settlement) and Payroll (salary run).
+// Pulls mode / reference out of the auto-generated narration, e.g.
+// "Supplier payment (NEFT ref:UTR123) to Apex Materials against bill BILL-0004".
+const parseNarrationMode = (narration: string) => {
+  const m = /\(([^)]*?)(?:\s+ref:([^)]+))?\)/.exec(narration || "");
+  return { mode: m?.[1]?.trim() || "Bank Transfer", ref: m?.[2]?.trim() || "—" };
+};
+
 export function Payments() {
   const [paymentRows, setPaymentRows] = useState<Payment[]>([]);
-  const [bankAccountOptions, setBankAccountOptions] = useState<string[]>([]);
-  const [supplierOptions, setSupplierOptions] = useState<string[]>([]);
+  const [openBills, setOpenBills] = useState<any[]>([]);
+  const [bankAccts, setBankAccts] = useState<{ id: number; name: string }[]>([]);
 
   const fetchPayments = () => {
     Promise.allSettled([
-      api.get<any>("/purchases/bills/"),
-      api.get<any>("/finance/bank-accounts/"),
-      api.get<any>("/finance/cash-accounts/"),
-      api.get<any>("/parties/suppliers/"),
-    ]).then(([billsRes, bankRes, cashRes, suppRes]) => {
-      if (billsRes.status === "fulfilled") {
-        const list = Array.isArray(billsRes.value) ? billsRes.value : (billsRes.value?.results ?? []);
-        const mapped: Payment[] = list
-          .filter((b: any) => Number(b.paid_amount || 0) > 0)
-          .map((b: any) => ({
-            id: `PMT-${b.code || b.id}`,
-            date: b.bill_date || new Date().toISOString().slice(0, 10),
-            iso: b.bill_date || new Date().toISOString().slice(0, 10),
-            party: b.supplier_name || b.supplier?.name || "Supplier",
-            category: "Supplier",
-            mode: "NEFT",
-            ref: b.supplier_bill_no || "—",
-            account: "Federal Bank - Current",
-            amount: Number(b.paid_amount) || 0,
-            status: "Completed",
-          }));
+      fetchAll("/finance/journal-entries/", { entry_type: "Payment" }),
+      fetchAll("/purchases/bills/"),
+      fetchAll("/finance/bank-accounts/"),
+    ]).then(([jnlRes, billsRes, bankRes]) => {
+      const bills = billsRes.status === "fulfilled" ? billsRes.value : [];
+      const billById = new Map<number, any>(bills.map((b: any) => [b.id, b]));
+      if (jnlRes.status === "fulfilled") {
+        const mapped: Payment[] = jnlRes.value
+          .filter((j: any) => j.status !== "Draft")
+          .map((j: any) => {
+            const isSupplier = j.source_document_type === "PurchaseBillPayment";
+            const isPayroll = j.source_document_type === "PayrollRun";
+            const bill = isSupplier ? billById.get(j.source_document_id) : null;
+            const creditLine = (j.lines || []).find((l: any) => Number(l.credit_amount) > 0);
+            const { mode, ref } = parseNarrationMode(j.narration || "");
+            return {
+              id: j.entry_number || `PAY-${j.id}`,
+              date: j.date,
+              iso: j.date,
+              party: bill ? (bill.supplier_name || "Supplier") : isPayroll ? "Employees (payroll)" : (j.narration || "Payment"),
+              category: isSupplier ? "Supplier" : isPayroll ? "Salary" : "Other",
+              mode: isPayroll ? "Bank Transfer" : mode,
+              ref: bill ? `${bill.code}${ref !== "—" ? ` · ${ref}` : ""}` : ref,
+              account: creditLine?.account_name || "—",
+              amount: Number(j.total_debit) || 0,
+              status: j.status === "Reversed" || j.status === "Void" ? "Void" : "Completed",
+              source: isSupplier ? "Purchase" : isPayroll ? "Payroll" : "Journal",
+            } as Payment;
+          });
         setPaymentRows(mapped);
       }
-      const bList = bankRes.status === "fulfilled" && Array.isArray(bankRes.value) ? bankRes.value.map((b: any) => b.bank_name || b.name) : [];
-      const cList = cashRes.status === "fulfilled" && Array.isArray(cashRes.value) ? cashRes.value.map((c: any) => c.name) : [];
-      if (bList.length || cList.length) {
-        setBankAccountOptions([...bList, ...cList]);
+      setOpenBills(bills.filter((b: any) => b.stage === "Posted" && Number(b.balance_amount) > 0));
+      if (bankRes.status === "fulfilled") {
+        setBankAccts(bankRes.value.map((b: any) => ({ id: b.id, name: b.bank_name || b.name })));
       }
-      if (suppRes.status === "fulfilled") {
-        const sList = Array.isArray(suppRes.value) ? suppRes.value : (suppRes.value?.results ?? []);
-        setSupplierOptions(sList.map((s: any) => s.name));
-      }
-    }).catch(() => {
-      setPaymentRows([]);
     });
   };
 
@@ -1194,76 +1217,68 @@ export function Payments() {
     fetchPayments();
   }, []);
 
-  const handleSave = async (formData: Record<string, any>) => {
-    const amt = Number(formData["Amount (₹)"]) || 0;
+  const billLabel = (b: any) => `${b.code} · ${b.supplier_name || "Supplier"} · due ${inr(Number(b.balance_amount) || 0)}`;
+
+  // "New payment" settles a posted purchase bill, so the voucher, bill balance and supplier ledger stay in sync.
+  const handleSave = async (formData: Record<string, any>, existing: Payment | null) => {
+    if (existing) return true;
+    const label = String(formData["Purchase bill"] || "");
+    const bill = openBills.find((b) => billLabel(b) === label || label.startsWith(`${b.code} ·`));
+    if (!bill) {
+      toast.error("Pick the purchase bill you are paying.");
+      return false;
+    }
+    const amt = Number(formData["Amount (₹)"]) || Number(bill.balance_amount) || 0;
     if (amt <= 0) {
       toast.error("Payment amount must be greater than zero.");
       return false;
     }
-    const payee = formData["Payee"] || "Vendor";
     const mode = formData["Mode"] || "NEFT";
-    const ref = formData["Payment reference"] || "";
-    const date = formData["Date"] || new Date().toISOString().slice(0, 10);
-    const cat = formData["Category"] || "Supplier";
-
-    const debitAccount = cat === "Supplier" ? "2110" : cat === "Expense" ? "5200" : cat === "Salary" ? "2130" : "2140";
-    const creditAccount = mode === "Cash" ? "1110" : "1120";
-
-    const payload = {
-      entry_type: "Payment",
-      date,
-      narration: `Payment to ${payee} (${cat}) via ${mode} ref:${ref}`,
-      lines: [
-        {
-          line_number: 1,
-          account: debitAccount,
-          debit_amount: amt.toFixed(2),
-          credit_amount: "0.00",
-          description: `Payment to ${payee}`,
-        },
-        {
-          line_number: 2,
-          account: creditAccount,
-          debit_amount: "0.00",
-          credit_amount: amt.toFixed(2),
-          description: `Paid from ${formData["Paid from"] || mode}`,
-        },
-      ],
-    };
-
+    const bank = bankAccts.find((b) => b.name === formData["Paid from"]);
     try {
-      await api.post("/finance/journal-entries/", payload);
-      toast.success(`Payment of ${inr(amt)} to ${payee} recorded successfully.`);
+      await api.post(`/purchases/bills/${bill.id}/record-payment/`, {
+        amount: amt.toFixed(2),
+        payment_date: formData["Date"] || new Date().toISOString().slice(0, 10),
+        payment_mode: mode,
+        reference_number: formData["Payment reference"] || "",
+        ...(mode !== "Cash" && bank ? { bank_account: bank.id } : {}),
+      });
+      toast.success(`Paid ${inr(amt)} against ${bill.code}. Ledger updated.`);
       fetchPayments();
       return true;
     } catch (err: any) {
-      toast.error(err?.message || "Failed to record payment transaction.");
+      toast.error(err?.message || "Failed to record payment.");
       return false;
     }
   };
 
-  const by = (c: string) => sum(paymentRows.filter((p) => p.category === c && p.status !== "Void"), (p) => p.amount);
-  const currentBankList = bankAccountOptions.length > 0 ? bankAccountOptions : ["Federal Bank - Current", "State Bank of India", "Cash in Hand"];
-  const currentPayeeList = supplierOptions.length > 0 ? supplierOptions : ["Apex Materials", "Kerala Tech Printers", "Malabar Paper Mills"];
+  const live = paymentRows.filter((p) => p.status !== "Void");
+  const by = (c: string) => sum(live.filter((p) => p.category === c), (p) => p.amount);
+  const outstanding = sum(openBills, (b) => Number(b.balance_amount) || 0);
 
   return (
     <>
-      <SectionHeader title="Payments" description="Money paid to suppliers, staff, tax authorities and for expenses." />
+      <SectionHeader
+        title="Payments"
+        description="Posted automatically when a purchase bill is paid or a payroll run is processed."
+        actions={<Button variant="outline" size="sm" asChild><Link to="/purchase/$section" params={{ section: "bills" }}>Purchase bills</Link></Button>}
+      />
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Supplier payments" value={inr(by("Supplier"))} hint={<span className="inline-flex items-center gap-1"><ArrowUpRight className="size-3" /> Money out</span>} />
-        <KpiCard label="Expense payments" value={inr(by("Expense"))} />
-        <KpiCard label="Salary & tax" value={inr(by("Salary") + by("Tax"))} />
-        <KpiCard label="Pending approval" value={String(paymentRows.filter((p) => p.status === "Pending").length)} tone="down" hint="Needs sign-off" />
+        <KpiCard label="Salary payments" value={inr(by("Salary"))} />
+        <KpiCard label="Other payments" value={inr(by("Other"))} />
+        <KpiCard label="Bills still to pay" value={inr(outstanding)} tone="down" hint={`${openBills.length} open bill(s)`} />
       </div>
       <DataTable<Payment> rows={paymentRows} getId={(p) => p.id} entity="payment" removeLabel={null}
-        search={(p) => `${p.id} ${p.party} ${p.ref}`} searchPlaceholder="Search payment, payee or UTR"
+        search={(p) => `${p.id} ${p.party} ${p.ref}`} searchPlaceholder="Search voucher, payee, bill or UTR"
         filters={[{ label: "Categories", get: (p) => p.category }, { label: "Status", get: (p) => p.status }]}
-        createLabel="New payment"
+        createLabel={openBills.length ? "Pay a bill" : undefined}
         onSave={handleSave}
-        form={(p) => <FormGrid fields={[{ label: "Payee", value: p?.party, options: currentPayeeList, wide: true }, { label: "Category", value: p?.category, options: ["Supplier", "Expense", "Salary", "Tax"] }, { label: "Date", value: p?.iso ?? new Date().toISOString().slice(0, 10), type: "date" }, { label: "Amount (₹)", value: p?.amount, type: "number" }, { label: "Mode", value: p?.mode, options: ["NEFT", "RTGS", "UPI", "Cheque", "Cash"] }, { label: "Paid from", value: p?.account, options: currentBankList }, { label: "Payment reference", value: p?.ref }]} />}
-        detail={(p) => <DetailGrid items={[["Payee", p.party], ["Category", p.category], ["Date", p.date], ["Amount", inr(p.amount)], ["Mode", p.mode], ["Reference", p.ref], ["Paid from", p.account], ["Status", <StatusBadge key="s" status={p.status} />]]} />}
+        date={(p) => p.iso}
+        form={(p) => p ? <p className="text-sm text-muted-foreground">Posted payment vouchers can't be edited. Reverse the voucher from Journal entries if it was wrong.</p> : <FormGrid fields={[{ label: "Purchase bill", value: openBills[0] ? billLabel(openBills[0]) : "", options: openBills.map(billLabel), wide: true }, { label: "Date", value: new Date().toISOString().slice(0, 10), type: "date" }, { label: "Amount (₹)", value: openBills[0] ? Number(openBills[0].balance_amount) : "", type: "number" }, { label: "Mode", value: "NEFT", options: ["NEFT", "RTGS", "UPI", "Cheque", "Cash"] }, { label: "Paid from", value: bankAccts[0]?.name ?? "", options: bankAccts.map((b) => b.name) }, { label: "Payment reference", value: "" }]} />}
+        detail={(p) => <DetailGrid items={[["Voucher", p.id], ["Payee", p.party], ["Category", p.category], ["Source", p.source], ["Date", p.date], ["Amount", inr(p.amount)], ["Mode", p.mode], ["Reference", p.ref], ["Paid from", p.account], ["Status", <StatusBadge key="s" status={p.status} />]]} />}
         columns={[
-          { key: "id", header: "Payment", sort: (p) => p.id, render: (p) => <span className="font-medium">{p.id}</span> },
+          { key: "id", header: "Voucher", sort: (p) => p.id, render: (p) => <span className="font-medium">{p.id}</span> },
           { key: "date", header: "Date", sort: (p) => p.iso, render: (p) => <Muted>{p.date}</Muted> },
           { key: "party", header: "Payee", sort: (p) => p.party, render: (p) => p.party },
           { key: "cat", header: "Category", render: (p) => <Muted>{p.category}</Muted> },
@@ -1297,7 +1312,7 @@ export function PaymentBatches() {
   const fetchBatches = () => {
     Promise.allSettled([
       api.get<any>("/finance/payment-batches/"),
-      api.get<any>("/finance/bank-accounts/"),
+      fetchAll("/finance/bank-accounts/"),
     ]).then(([batchesRes, bankRes]) => {
       if (batchesRes.status === "fulfilled") {
         const list = Array.isArray(batchesRes.value) ? batchesRes.value : (batchesRes.value?.results ?? []);
@@ -1458,24 +1473,88 @@ type Expense = {
   account: string;
   amount: number;
   gst: number;
-  status: "Paid" | "Pending";
+  status: "Paid" | "Pending" | "Partial";
+  source: string;
 };
+
+// Expenses come from posted purchase bills (with their GST input) plus every other
+// expense-ledger posting (payroll salaries, round-off, adjustment journals).
 export function Expenses() {
   const [expenseRows, setExpenseRows] = useState<Expense[]>([]);
+
+  useEffect(() => {
+    Promise.allSettled([
+      fetchAll("/purchases/bills/"),
+      fetchAll("/finance/journal-entries/", { status: "Posted" }),
+      fetchAll("/finance/accounts/", { account_type: "Expenses" }),
+    ]).then(([billsRes, jnlRes, accRes]) => {
+      const rows: Expense[] = [];
+      if (billsRes.status === "fulfilled") {
+        billsRes.value
+          .filter((b: any) => b.stage === "Posted")
+          .forEach((b: any) => {
+            const ps = b.payment_status === "Paid" ? "Paid" : b.payment_status === "Partial" ? "Partial" : "Pending";
+            rows.push({
+              id: b.code || `BILL-${b.id}`,
+              date: b.bill_date,
+              iso: b.bill_date,
+              category: "Purchases",
+              vendor: b.supplier_name || "Supplier",
+              account: "5100 · Purchases",
+              amount: Number(b.taxable_amount) || 0,
+              gst: Number(b.tax_amount) || 0,
+              status: ps,
+              source: "Purchase bill",
+            });
+          });
+      }
+      if (jnlRes.status === "fulfilled" && accRes.status === "fulfilled") {
+        const expenseCodes = new Set(accRes.value.map((a: any) => a.code));
+        jnlRes.value
+          .filter((j: any) => j.source_document_type !== "PurchaseBill")
+          .forEach((j: any) => {
+            (j.lines || []).forEach((l: any, idx: number) => {
+              if (!expenseCodes.has(l.account_code)) return;
+              const amt = (Number(l.debit_amount) || 0) - (Number(l.credit_amount) || 0);
+              if (!amt) return;
+              rows.push({
+                id: `${j.entry_number}${idx ? `-${idx + 1}` : ""}`,
+                date: j.date,
+                iso: j.date,
+                category: l.account_name || "Expense",
+                vendor: j.source_document_type === "PayrollRun" ? "Employees (payroll)" : (l.description || j.narration || "—"),
+                account: `${l.account_code} · ${l.account_name}`,
+                amount: amt,
+                gst: 0,
+                status: "Paid",
+                source: j.source_document_type === "PayrollRun" ? "Payroll" : j.source_document_type ? j.entry_type : "Journal",
+              });
+            });
+          });
+      }
+      rows.sort((a, b) => b.iso.localeCompare(a.iso));
+      setExpenseRows(rows);
+    });
+  }, []);
+
   const cats = Array.from(new Set(expenseRows.map((e) => e.category))).map((c) => ({ c, v: sum(expenseRows.filter((e) => e.category === c), (e) => e.amount) })).sort((a, b) => b.v - a.v);
   const total = sum(expenseRows, (e) => e.amount);
   return (
     <>
-      <SectionHeader title="Expenses" description="Operating expenses with GST input where applicable." />
+      <SectionHeader
+        title="Expenses"
+        description="Built from posted purchase bills and payroll runs. Record a cost by entering a purchase bill."
+        actions={<Button variant="outline" size="sm" asChild><Link to="/purchase/$section" params={{ section: "new-bill" }}><Plus className="size-4" /> Enter bill</Link></Button>}
+      />
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="grid gap-4 sm:grid-cols-3 xl:col-span-2 xl:grid-cols-3">
           <KpiCard label="Total expenses" value={inr(total)} />
-          <KpiCard label="GST input on expenses" value={inr(sum(expenseRows, (e) => e.gst))} />
-          <KpiCard label="Unpaid" value={String(expenseRows.filter((e) => e.status === "Pending").length)} tone="down" />
+          <KpiCard label="GST input on purchases" value={inr(sum(expenseRows, (e) => e.gst))} />
+          <KpiCard label="Unpaid bills" value={String(expenseRows.filter((e) => e.status !== "Paid").length)} tone="down" />
         </div>
         <Panel title="By category" bodyClassName="space-y-2 p-4">
           {cats.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No expenses recorded.</p>
+            <p className="text-xs text-muted-foreground">No expenses posted yet.</p>
           ) : (
             cats.slice(0, 4).map(({ c, v }) => (
               <div key={c} className="text-xs">
@@ -1486,17 +1565,15 @@ export function Expenses() {
           )}
         </Panel>
       </div>
-      <DataTable<Expense> rows={expenseRows} getId={(e) => e.id} entity="expense"
+      <DataTable<Expense> rows={expenseRows} getId={(e) => e.id} entity="expense" removeLabel={null} date={(e) => e.iso}
         search={(e) => `${e.id} ${e.vendor} ${e.category}`} filters={[{ label: "Categories", get: (e) => e.category }, { label: "Status", get: (e) => e.status }]}
-        createLabel="Add expense"
-        form={(e) => <FormGrid fields={[{ label: "Category", value: e?.category, options: ["Electricity", "Rent", "Freight", "Fuel", "Telephone", "Office supplies", "Repairs", "Travel"] }, { label: "Vendor", value: e?.vendor }, { label: "Date", value: e?.iso ?? new Date().toISOString().slice(0, 10), type: "date" }, { label: "Amount (₹)", value: e?.amount, type: "number" }, { label: "GST (₹)", value: e?.gst, type: "number" }, { label: "Paid from", value: e?.account, options: bankList }]} />}
-        detail={(e) => <DetailGrid items={[["Category", e.category], ["Vendor", e.vendor], ["Date", e.date], ["Amount", inr(e.amount)], ["GST", inr(e.gst)], ["Total", inr(e.amount + e.gst)], ["Paid from", e.account], ["Status", e.status]]} />}
+        detail={(e) => <DetailGrid items={[["Document", e.id], ["Source", e.source], ["Category", e.category], ["Vendor", e.vendor], ["Date", e.date], ["Amount", inr(e.amount)], ["GST", inr(e.gst)], ["Total", inr(e.amount + e.gst)], ["Ledger", e.account], ["Status", e.status]]} />}
         columns={[
-          { key: "id", header: "Expense", render: (e) => <span className="font-medium">{e.id}</span> },
+          { key: "id", header: "Document", render: (e) => <span className="font-medium">{e.id}</span> },
           { key: "date", header: "Date", sort: (e) => e.iso, render: (e) => <Muted>{e.date}</Muted> },
           { key: "cat", header: "Category", sort: (e) => e.category, render: (e) => e.category },
-          { key: "vendor", header: "Vendor", render: (e) => <Muted>{e.vendor}</Muted> },
-          { key: "acc", header: "Paid from", className: "hidden lg:table-cell", render: (e) => <Muted>{e.account}</Muted> },
+          { key: "vendor", header: "Vendor", render: (e) => <span className="block max-w-56 truncate text-muted-foreground">{e.vendor}</span> },
+          { key: "src", header: "Source", className: "hidden lg:table-cell", render: (e) => <Muted>{e.source}</Muted> },
           { key: "amt", header: "Amount", align: "right", sort: (e) => e.amount, render: (e) => inr(e.amount) },
           { key: "gst", header: "GST", align: "right", className: "hidden md:table-cell", render: (e) => (e.gst ? inr(e.gst) : "—") },
           { key: "status", header: "Status", render: (e) => <StatusBadge status={e.status} /> },
@@ -1514,29 +1591,87 @@ type Income = {
   party: string;
   account: string;
   amount: number;
-  status: "Received" | "Pending";
+  received: number;
+  status: "Received" | "Partial" | "Pending";
 };
+
+// Income comes from confirmed sales invoices (taxable value) plus any other income-ledger postings.
 export function IncomePage() {
   const [incomeRows, setIncomeRows] = useState<Income[]>([]);
+
+  useEffect(() => {
+    Promise.allSettled([
+      fetchAll("/sales/invoices/"),
+      fetchAll("/finance/journal-entries/", { status: "Posted" }),
+      fetchAll("/finance/accounts/", { account_type: "Income" }),
+    ]).then(([invRes, jnlRes, accRes]) => {
+      const rows: Income[] = [];
+      if (invRes.status === "fulfilled") {
+        invRes.value
+          .filter((i: any) => ["Pending", "Partial", "Paid"].includes(i.status))
+          .forEach((i: any) => {
+            rows.push({
+              id: i.code || `INV-${i.id}`,
+              date: i.invoice_date,
+              iso: i.invoice_date,
+              source: "Sales",
+              party: i.customer_name || "Customer",
+              account: Number(i.igst_amount) > 0 ? "4110 · Sales — Interstate" : "4100 · Sales — Kerala",
+              amount: Number(i.taxable_amount) || 0,
+              received: Number(i.received_amount) || 0,
+              status: i.status === "Paid" ? "Received" : i.status === "Partial" ? "Partial" : "Pending",
+            });
+          });
+      }
+      if (jnlRes.status === "fulfilled" && accRes.status === "fulfilled") {
+        const incomeCodes = new Set(accRes.value.map((a: any) => a.code));
+        jnlRes.value
+          .filter((j: any) => j.source_document_type !== "SalesInvoice")
+          .forEach((j: any) => {
+            (j.lines || []).forEach((l: any, idx: number) => {
+              if (!incomeCodes.has(l.account_code)) return;
+              const amt = (Number(l.credit_amount) || 0) - (Number(l.debit_amount) || 0);
+              if (!amt) return;
+              rows.push({
+                id: `${j.entry_number}${idx ? `-${idx + 1}` : ""}`,
+                date: j.date,
+                iso: j.date,
+                source: l.account_name || "Other income",
+                party: l.description || j.narration || "—",
+                account: `${l.account_code} · ${l.account_name}`,
+                amount: amt,
+                received: amt,
+                status: "Received",
+              });
+            });
+          });
+      }
+      rows.sort((a, b) => b.iso.localeCompare(a.iso));
+      setIncomeRows(rows);
+    });
+  }, []);
+
   return (
     <>
-      <SectionHeader title="Income" description="Sales and other income credited to bank accounts." />
+      <SectionHeader
+        title="Income"
+        description="Built from confirmed sales invoices. Raise an invoice in Sales to record income."
+        actions={<Button variant="outline" size="sm" asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}><Plus className="size-4" /> New invoice</Link></Button>}
+      />
       <div className="grid gap-4 sm:grid-cols-3">
-        <KpiCard label="Sales income" value={inr(sum(incomeRows.filter((i) => i.source === "Sales"), (i) => i.amount))} tone="up" />
+        <KpiCard label="Sales income (taxable)" value={inr(sum(incomeRows.filter((i) => i.source === "Sales"), (i) => i.amount))} tone="up" />
         <KpiCard label="Other income" value={inr(sum(incomeRows.filter((i) => i.source !== "Sales"), (i) => i.amount))} />
-        <KpiCard label="Pending" value={String(incomeRows.filter((i) => i.status === "Pending").length)} />
+        <KpiCard label="Awaiting payment" value={String(incomeRows.filter((i) => i.status !== "Received").length)} hint="Pending or part-paid invoices" />
       </div>
-      <DataTable<Income> rows={incomeRows} getId={(i) => i.id} entity="income entry"
+      <DataTable<Income> rows={incomeRows} getId={(i) => i.id} entity="income entry" removeLabel={null} date={(i) => i.iso}
         search={(i) => `${i.id} ${i.party} ${i.source}`} filters={[{ label: "Sources", get: (i) => i.source }, { label: "Status", get: (i) => i.status }]}
-        createLabel="Add income"
-        form={(i) => <FormGrid fields={[{ label: "Source", value: i?.source, options: ["Sales", "Interest", "Commission", "Rent received", "Scrap sale"] }, { label: "Received from", value: i?.party }, { label: "Date", value: i?.iso ?? new Date().toISOString().slice(0, 10), type: "date" }, { label: "Amount (₹)", value: i?.amount, type: "number" }, { label: "Deposited to", value: i?.account, options: bankList }]} />}
-        detail={(i) => <DetailGrid items={[["Source", i.source], ["From", i.party], ["Date", i.date], ["Amount", inr(i.amount)], ["Account", i.account], ["Status", i.status]]} />}
+        detail={(i) => <DetailGrid items={[["Document", i.id], ["Source", i.source], ["From", i.party], ["Date", i.date], ["Taxable amount", inr(i.amount)], ["Ledger", i.account], ["Status", i.status]]} />}
         columns={[
-          { key: "id", header: "Entry", render: (i) => <span className="font-medium">{i.id}</span> },
+          { key: "id", header: "Document", render: (i) => <span className="font-medium">{i.id}</span> },
           { key: "date", header: "Date", sort: (i) => i.iso, render: (i) => <Muted>{i.date}</Muted> },
           { key: "src", header: "Source", sort: (i) => i.source, render: (i) => i.source },
-          { key: "party", header: "Received from", render: (i) => <Muted>{i.party}</Muted> },
-          { key: "acc", header: "Account", className: "hidden lg:table-cell", render: (i) => <Muted>{i.account}</Muted> },
+          { key: "party", header: "Customer", render: (i) => <Muted>{i.party}</Muted> },
+          { key: "acc", header: "Ledger", className: "hidden lg:table-cell", render: (i) => <Muted>{i.account}</Muted> },
           { key: "amt", header: "Amount", align: "right", sort: (i) => i.amount, render: (i) => <span className="font-medium">{inr(i.amount)}</span> },
           { key: "status", header: "Status", render: (i) => <StatusBadge status={i.status} /> },
         ]}
@@ -1665,9 +1800,9 @@ export function CustomerLedger() {
 
   useEffect(() => {
     Promise.allSettled([
-      api.get<any>("/parties/customers/"),
-      api.get<any>("/sales/invoices/"),
-      api.get<any>("/sales/payments/"),
+      fetchAll("/parties/customers/"),
+      fetchAll("/sales/invoices/"),
+      fetchAll("/sales/payments/"),
     ]).then(([custRes, invRes, pmtRes]) => {
       const customers = custRes.status === "fulfilled" ? (Array.isArray(custRes.value) ? custRes.value : (custRes.value?.results ?? [])) : [];
       const invoices = invRes.status === "fulfilled" ? (Array.isArray(invRes.value) ? invRes.value : (invRes.value?.results ?? [])) : [];
@@ -1729,43 +1864,46 @@ export function SupplierLedger() {
 
   useEffect(() => {
     Promise.allSettled([
-      api.get<any>("/parties/suppliers/"),
-      api.get<any>("/purchases/bills/"),
-    ]).then(([suppRes, billsRes]) => {
-      const suppliers = suppRes.status === "fulfilled" ? (Array.isArray(suppRes.value) ? suppRes.value : (suppRes.value?.results ?? [])) : [];
-      const bills = billsRes.status === "fulfilled" ? (Array.isArray(billsRes.value) ? billsRes.value : (billsRes.value?.results ?? [])) : [];
+      fetchAll("/parties/suppliers/"),
+      fetchAll("/purchases/bills/"),
+      fetchAll("/finance/journal-entries/", { entry_type: "Payment" }),
+    ]).then(([suppRes, billsRes, jnlRes]) => {
+      const suppliers = suppRes.status === "fulfilled" ? suppRes.value : [];
+      const bills = (billsRes.status === "fulfilled" ? billsRes.value : []).filter((b: any) => b.stage === "Posted");
+      const payJournals = (jnlRes.status === "fulfilled" ? jnlRes.value : []).filter(
+        (j: any) => j.source_document_type === "PurchaseBillPayment" && j.status === "Posted",
+      );
 
       const list = suppliers.map((s: any) => {
-        const sBills = bills.filter((b: any) => b.supplier === s.id || b.supplier_name === s.name);
+        const sBills = bills.filter((b: any) => b.supplier === s.id);
+        const billIds = new Set(sBills.map((b: any) => b.id));
         const lines: LedgerLine[] = [];
 
         sBills.forEach((b: any) => {
-          const dt = b.bill_date || b.date || new Date().toISOString().slice(0, 10);
-          const total = Number(b.total_amount) || 0;
-          const paid = Number(b.paid_amount) || 0;
-
           lines.push({
-            date: dt,
-            iso: dt,
+            date: b.bill_date,
+            iso: b.bill_date,
             voucher: b.code || `BILL-${b.id}`,
             type: "Bill",
-            narration: `Purchase Bill #${b.code || b.id}`,
+            narration: `Purchase Bill ${b.code}${b.supplier_bill_no ? ` (supplier no. ${b.supplier_bill_no})` : ""}`,
             debit: 0,
-            credit: total,
+            credit: Number(b.total_amount) || 0,
           });
+        });
 
-          if (paid > 0) {
+        payJournals
+          .filter((j: any) => billIds.has(j.source_document_id))
+          .forEach((j: any) => {
             lines.push({
-              date: dt,
-              iso: dt,
-              voucher: `PMT-${b.code || b.id}`,
+              date: j.date,
+              iso: j.date,
+              voucher: j.entry_number,
               type: "Payment",
-              narration: `Payment for Bill #${b.code || b.id}`,
-              debit: paid,
+              narration: j.narration || "Supplier payment",
+              debit: Number(j.total_debit) || 0,
               credit: 0,
             });
-          }
-        });
+          });
 
         lines.sort((a, b) => a.iso.localeCompare(b.iso));
 
@@ -1784,7 +1922,7 @@ export function SupplierLedger() {
     });
   }, []);
 
-  return <LedgerView title="Supplier ledger" description="Live bill and payment history per supplier with running balance." ledgers={ledgers} debitNormal={false} />;
+  return <LedgerView title="Supplier ledger" description="Bills and payments per supplier, taken from posted purchase bills and payment vouchers." ledgers={ledgers} debitNormal={false} />;
 }
 
 export function GeneralLedger() {
@@ -1792,8 +1930,8 @@ export function GeneralLedger() {
 
   useEffect(() => {
     Promise.allSettled([
-      api.get<any>("/finance/accounts/"),
-      api.get<any>("/finance/journal-entries/"),
+      fetchAll("/finance/accounts/"),
+      fetchAll("/finance/journal-entries/"),
     ]).then(([accRes, jnlRes]) => {
       const accounts = accRes.status === "fulfilled" ? (Array.isArray(accRes.value) ? accRes.value : (accRes.value?.results ?? [])) : [];
       const journals = jnlRes.status === "fulfilled" ? (Array.isArray(jnlRes.value) ? jnlRes.value : (jnlRes.value?.results ?? [])) : [];
@@ -1843,7 +1981,7 @@ export function TrialBalance() {
   const [accList, setAccList] = useState<any[]>([]);
 
   useEffect(() => {
-    api.get<any>("/finance/accounts/").then((res) => {
+    fetchAll("/finance/accounts/").then((res) => {
       const list = Array.isArray(res) ? res : (res?.results ?? []);
       setAccList(list.filter((a: any) => !a.is_group));
     }).catch(() => {
@@ -1972,7 +2110,7 @@ export function ProfitLoss() {
   const [accList, setAccList] = useState<any[]>([]);
 
   useEffect(() => {
-    api.get<any>("/finance/accounts/").then((res) => {
+    fetchAll("/finance/accounts/").then((res) => {
       const list = Array.isArray(res) ? res : (res?.results ?? []);
       setAccList(list.filter((a: any) => !a.is_group));
     }).catch(() => {
@@ -2043,7 +2181,7 @@ export function BalanceSheet() {
   const [accList, setAccList] = useState<any[]>([]);
 
   useEffect(() => {
-    api.get<any>("/finance/accounts/").then((res) => {
+    fetchAll("/finance/accounts/").then((res) => {
       const list = Array.isArray(res) ? res : (res?.results ?? []);
       setAccList(list.filter((a: any) => !a.is_group));
     }).catch(() => {
@@ -2134,9 +2272,9 @@ export function CashFlowPage() {
 
   useEffect(() => {
     Promise.allSettled([
-      api.get<any>("/finance/bank-accounts/"),
-      api.get<any>("/finance/cash-accounts/"),
-      api.get<any>("/finance/accounts/"),
+      fetchAll("/finance/bank-accounts/"),
+      fetchAll("/finance/cash-accounts/"),
+      fetchAll("/finance/accounts/"),
     ]).then(([banksRes, cashRes, accRes]) => {
       if (banksRes.status === "fulfilled") {
         setBankList(Array.isArray(banksRes.value) ? banksRes.value : (banksRes.value?.results ?? []));
@@ -2216,7 +2354,7 @@ export function DayBook() {
   const [dayRows, setDayRows] = useState<DayRow[]>([]);
 
   useEffect(() => {
-    api.get<any>("/finance/journal-entries/").then((res) => {
+    fetchAll("/finance/journal-entries/").then((res) => {
       const list = Array.isArray(res) ? res : (res?.results ?? []);
       const rows: DayRow[] = [];
       list.forEach((j: any) => {
