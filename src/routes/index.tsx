@@ -38,8 +38,16 @@ export const Route = createFileRoute("/")({
   component: Dashboard,
 });
 
-type Period = "today" | "week" | "month" | "year" | "custom";
-const periodLabel: Record<Period, string> = { today: "Today", week: "This week", month: "This month", year: "This year", custom: "Custom" };
+type Period = "today" | "week" | "month" | "last_month" | "month_pick" | "year" | "custom";
+const periodLabel: Record<Period, string> = {
+  today: "Today",
+  week: "This week",
+  month: "This month",
+  last_month: "Last month",
+  month_pick: "Select month",
+  year: "This year",
+  custom: "Custom",
+};
 
 interface DashboardSummary {
   period: string;
@@ -112,6 +120,12 @@ const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
 function Dashboard() {
   const [period, setPeriod] = useState<Period>("month");
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [fromDate, setFromDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [liveData, setLiveData] = useState<DashboardSummary | null>(null);
 
   const canViewAccounting = useCan("View", "Accounting");
@@ -121,7 +135,15 @@ function Dashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    api.get<DashboardSummary>("/dashboard/summary/", { period })
+    const params: Record<string, string> = { period };
+    if (period === "month_pick") {
+      params["period"] = "month";
+      params["month"] = selectedMonth;
+    } else if (period === "custom") {
+      params["from_date"] = fromDate;
+      params["to_date"] = toDate;
+    }
+    api.get<DashboardSummary>("/dashboard/summary/", params)
       .then((res) => {
         if (!cancelled && res) {
           setLiveData(res);
@@ -133,7 +155,14 @@ function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [period]);
+  }, [period, selectedMonth, fromDate, toDate]);
+
+  const activePeriodHint =
+    period === "month_pick"
+      ? selectedMonth
+      : period === "custom"
+      ? `${fromDate} to ${toDate}`
+      : periodLabel[period];
 
   const data = (liveData?.series && liveData.series.length > 0) ? liveData.series : [];
 
@@ -180,7 +209,7 @@ function Dashboard() {
                       module: "Reports",
                       format: "pdf",
                       title: "Business Overview Summary",
-                      subtitle: `${company.name} · ${periodLabel[period]}`,
+                      subtitle: `${company.name} · ${activePeriodHint}`,
                       headers: ["Metric", "Amount", "Context"],
                       rows: kpis.map((item) => [item.label, inr(item.value), item.hint || "Live ERP"]),
                       filename: `business_overview_${new Date().toISOString().slice(0, 10)}`,
@@ -208,11 +237,20 @@ function Dashboard() {
             <ToggleGroup type="single" value={period} onValueChange={(v) => v && setPeriod(v as Period)} variant="outline" size="sm">
               {(Object.keys(periodLabel) as Period[]).map((p) => <ToggleGroupItem key={p} value={p} className="px-3">{periodLabel[p]}</ToggleGroupItem>)}
             </ToggleGroup>
+            {period === "month_pick" ? (
+              <Input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                className="h-8 w-44"
+                aria-label="Select month"
+              />
+            ) : null}
             {period === "custom" ? (
               <div className="flex items-center gap-2">
-                <Input type="date" defaultValue="2026-09-08" className="h-8 w-38" aria-label="From date" />
+                <Input type="date" value={fromDate} onChange={(e) => e.target.value && setFromDate(e.target.value)} className="h-8 w-38" aria-label="From date" />
                 <span className="text-xs text-muted-foreground">to</span>
-                <Input type="date" defaultValue="2026-09-27" className="h-8 w-38" aria-label="To date" />
+                <Input type="date" value={toDate} onChange={(e) => e.target.value && setToDate(e.target.value)} className="h-8 w-38" aria-label="To date" />
               </div>
             ) : null}
           </div>
@@ -228,7 +266,7 @@ function Dashboard() {
                     <span className={up ? "inline-flex items-center gap-1 font-medium text-success" : "inline-flex items-center gap-1 font-medium text-destructive"}>
                       {up ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}{Math.abs(k.delta)}%
                     </span>
-                    <span className="text-muted-foreground">{k.hint ?? periodLabel[period]}</span>
+                    <span className="text-muted-foreground">{k.hint ?? activePeriodHint}</span>
                   </div>
                 </Panel>
               );
@@ -236,7 +274,7 @@ function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-3">
-            <ChartPanel title="Sales trend" description={periodLabel[period]} className="xl:col-span-2">
+            <ChartPanel title="Sales trend" description={activePeriodHint} className="xl:col-span-2">
               <AreaChart data={data} margin={{ left: -8, right: 8, top: 8 }}>
                 <defs>
                   <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
@@ -250,7 +288,7 @@ function Dashboard() {
                 <Area type="monotone" dataKey="sales" name="Sales" stroke="var(--color-chart-2)" strokeWidth={2} fill="url(#salesFill)" />
               </AreaChart>
             </ChartPanel>
-            <ChartPanel title="Purchase trend" description={periodLabel[period]}>
+            <ChartPanel title="Purchase trend" description={activePeriodHint}>
               <BarChart data={data} margin={{ left: -8, right: 8, top: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                 <XAxis dataKey="label" {...axis} /><YAxis tickFormatter={compact} {...axis} />

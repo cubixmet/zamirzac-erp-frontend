@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { GstinInsight } from "./GstinInsight";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -143,9 +144,18 @@ export function QuickCreateCustomerDialog({
               <span className="text-xs font-medium text-foreground/80">Address</span>
               <Input value={address} onChange={(e) => setAddress(e.target.value)} className="h-9" />
             </label>
-            <label className="grid gap-1 text-sm">
+            <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="text-xs font-medium text-foreground/80">GSTIN</span>
-              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="Optional 15-char GSTIN" className="h-9 uppercase" />
+              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="Optional 15-char GSTIN" className="h-9 uppercase font-mono" />
+              <GstinInsight
+                gstin={gstin}
+                onRemoteFetched={(remote) => {
+                  if (!name.trim() && (remote.trade_name || remote.legal_name)) {
+                    setName(remote.trade_name || remote.legal_name || "");
+                  }
+                  if (!address.trim() && remote.address) setAddress(remote.address);
+                }}
+              />
             </label>
             <label className="grid gap-1 text-sm">
               <span className="text-xs font-medium text-foreground/80">Credit limit (₹)</span>
@@ -265,9 +275,25 @@ export function QuickCreateSupplierDialog({
               <span className="text-xs font-medium text-foreground/80">Email</span>
               <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="h-9" />
             </label>
-            <label className="grid gap-1 text-sm">
+            <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="text-xs font-medium text-foreground/80">GSTIN</span>
-              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="Optional 15-char GSTIN" className="h-9 uppercase" />
+              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="Optional 15-char GSTIN" className="h-9 uppercase font-mono" />
+              <GstinInsight
+                gstin={gstin}
+                onDecoded={(info) => {
+                  if (info.state_name && state === "Kerala") {
+                    setState(info.state_name);
+                  }
+                }}
+                onRemoteFetched={(remote) => {
+                  if (!name.trim() && (remote.trade_name || remote.legal_name)) {
+                    setName(remote.trade_name || remote.legal_name || "");
+                  }
+                  if (!address.trim() && remote.address) setAddress(remote.address);
+                  if (!city.trim() && remote.city) setCity(remote.city);
+                  if (remote.state) setState(remote.state);
+                }}
+              />
             </label>
             <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="text-xs font-medium text-foreground/80">Address</span>
@@ -725,9 +751,17 @@ export function QuickCreateTransporterDialog({
               <span className="text-xs font-medium text-foreground/80">Phone</span>
               <Input value={phone} onChange={(e) => setPhone(e.target.value)} className="h-9" />
             </label>
-            <label className="grid gap-1 text-sm">
+            <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="text-xs font-medium text-foreground/80">GSTIN</span>
-              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} className="h-9 uppercase" />
+              <Input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} className="h-9 uppercase font-mono" />
+              <GstinInsight
+                gstin={gstin}
+                onRemoteFetched={(remote) => {
+                  if (!name.trim() && (remote.trade_name || remote.legal_name)) {
+                    setName(remote.trade_name || remote.legal_name || "");
+                  }
+                }}
+              />
             </label>
             <label className="grid gap-1 text-sm">
               <span className="text-xs font-medium text-foreground/80">Vehicle types</span>

@@ -17,6 +17,7 @@ import { Route as AutomationRouteImport } from './routes/automation'
 import { Route as CrmRouteImport } from './routes/crm'
 import { Route as DocumentsRouteImport } from './routes/documents'
 import { Route as EmployeesRouteImport } from './routes/employees'
+import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as GstRouteImport } from './routes/gst'
 import { Route as InventoryRouteImport } from './routes/inventory'
@@ -109,6 +110,11 @@ const DocumentsRoute = DocumentsRouteImport.update({
 const EmployeesRoute = EmployeesRouteImport.update({
   id: '/employees',
   path: '/employees',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExpensesRoute = ExpensesRouteImport.update({
+  id: '/expenses',
+  path: '/expenses',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
@@ -386,6 +392,7 @@ export interface FileRoutesByFullPath {
   '/crm': typeof CrmRouteWithChildren
   '/documents': typeof DocumentsRoute
   '/employees': typeof EmployeesRouteWithChildren
+  '/expenses': typeof ExpensesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gst': typeof GstRouteWithChildren
   '/inventory': typeof InventoryRouteWithChildren
@@ -444,6 +451,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/documents': typeof DocumentsRoute
+  '/expenses': typeof ExpensesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
@@ -497,6 +505,7 @@ export interface FileRoutesById {
   '/crm': typeof CrmRouteWithChildren
   '/documents': typeof DocumentsRoute
   '/employees': typeof EmployeesRouteWithChildren
+  '/expenses': typeof ExpensesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gst': typeof GstRouteWithChildren
   '/inventory': typeof InventoryRouteWithChildren
@@ -562,6 +571,7 @@ export interface FileRouteTypes {
     | '/crm'
     | '/documents'
     | '/employees'
+    | '/expenses'
     | '/forgot-password'
     | '/gst'
     | '/inventory'
@@ -620,6 +630,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/documents'
+    | '/expenses'
     | '/forgot-password'
     | '/login'
     | '/notifications'
@@ -672,6 +683,7 @@ export interface FileRouteTypes {
     | '/crm'
     | '/documents'
     | '/employees'
+    | '/expenses'
     | '/forgot-password'
     | '/gst'
     | '/inventory'
@@ -736,6 +748,7 @@ export interface RootRouteChildren {
   CrmRoute: typeof CrmRouteWithChildren
   DocumentsRoute: typeof DocumentsRoute
   EmployeesRoute: typeof EmployeesRouteWithChildren
+  ExpensesRoute: typeof ExpensesRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   GstRoute: typeof GstRouteWithChildren
   InventoryRoute: typeof InventoryRouteWithChildren
@@ -810,6 +823,13 @@ declare module '@tanstack/react-router' {
       path: '/employees'
       fullPath: '/employees'
       preLoaderRoute: typeof EmployeesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/expenses': {
+      id: '/expenses'
+      path: '/expenses'
+      fullPath: '/expenses'
+      preLoaderRoute: typeof ExpensesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forgot-password': {
@@ -1418,6 +1438,7 @@ const rootRouteChildren: RootRouteChildren = {
   CrmRoute: CrmRouteWithChildren,
   DocumentsRoute: DocumentsRoute,
   EmployeesRoute: EmployeesRouteWithChildren,
+  ExpensesRoute: ExpensesRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   GstRoute: GstRouteWithChildren,
   InventoryRoute: InventoryRouteWithChildren,

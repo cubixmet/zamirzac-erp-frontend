@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, CalendarClock, Download, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, PaginatedResponse } from "@/lib/api";
+import { api, ApiError, PaginatedResponse, resolveMediaUrl } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
 import { cn } from "@/lib/utils";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
@@ -23,7 +23,7 @@ import {
   type Activity, type Attachment, type Customer, type CustomerType, type FollowUp, type Lead,
 } from "@/data/sales";
 import { currentUser } from "@/lib/user";
-import { AttachmentPanel, Timeline } from "./shared";
+import { AttachmentPanel, Timeline, uploadSalesFiles } from "./shared";
 import { QuoteBadge } from "./quote-sections";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
@@ -1061,14 +1061,20 @@ export function CustomerDetail({ id }: { id: string }) {
       api.get<any>(`/sales/activities/?customer=${encodeURIComponent(rawCode)}&limit=100`).catch(() => null),
       api.get<any>(`/sales/followups/?q=${encodeURIComponent(custName)}&page_size=100`).catch(() => null),
       api.get<any>(`/sales/attachments/?customer=${rawId}&page_size=100`).catch(() => null),
+      api.get<any>(`/documents/?record=${encodeURIComponent(rawCode)}&page_size=100`).catch(() => null),
     ])
-      .then(([invRes, payRes, qtRes, actRes, fuRes, attRes]) => {
+      .then(([invRes, payRes, qtRes, actRes, fuRes, attRes, docRes]) => {
         const liveInvs = Array.isArray(invRes) ? invRes : (invRes?.results ?? []);
         const livePays = Array.isArray(payRes) ? payRes : (payRes?.results ?? []);
         const liveQts = qtRes ? (Array.isArray(qtRes) ? qtRes : (qtRes?.results ?? [])) : [];
         const liveActs = actRes ? (Array.isArray(actRes) ? actRes : (actRes?.results ?? [])) : [];
         const liveFus = fuRes ? (Array.isArray(fuRes) ? fuRes : (fuRes?.results ?? [])) : [];
         const liveAtts = attRes ? (Array.isArray(attRes) ? attRes : (attRes?.results ?? [])) : [];
+        const liveDocs = docRes ? (Array.isArray(docRes) ? docRes : (docRes?.results ?? [])) : [];
+        const docByName = new Map<string, any>();
+        for (const d of liveDocs) {
+          if (d?.name) docByName.set(String(d.name), d);
+        }
         const totSales = sum(liveInvs, (i: any) => Number(i.total_amount) || 0);
         const totPaid = sum(liveInvs, (i: any) => Number(i.received_amount) || 0);
         const totBal = sum(liveInvs, (i: any) => Number(i.balance_amount) || 0);
@@ -1079,17 +1085,22 @@ export function CustomerDetail({ id }: { id: string }) {
         setCustActivities(liveActs);
         setCustFollowUps(liveFus.filter((f: any) => String(f.customer || "").toLowerCase() === custName.toLowerCase()));
         setCustAttachments(
-          liveAtts.map((x: any) => ({
-            id: String(x.id),
-            name: x.name,
-            type: (x.file_type || "PDF") as Attachment["type"],
-            size: x.file_size || "—",
-            uploaded: x.created_at ? new Date(x.created_at).toLocaleDateString() : "—",
-            by: x.uploaded_by || currentUser.name,
-            record: x.record_ref || rawCode,
-            category: x.category || "Customer",
-            customer: x.customer_name || custName,
-          })),
+          liveAtts.map((x: any) => {
+            const matchedDoc = docByName.get(String(x.name));
+            return {
+              id: String(x.id),
+              docId: matchedDoc?.id,
+              name: x.name,
+              type: (x.file_type || "PDF") as Attachment["type"],
+              size: x.file_size || "—",
+              uploaded: x.created_at ? new Date(x.created_at).toLocaleDateString() : "—",
+              by: x.uploaded_by || currentUser.name,
+              record: x.record_ref || rawCode,
+              category: x.category || "Customer",
+              customer: x.customer_name || custName,
+              fileUrl: matchedDoc?.file ? resolveMediaUrl(matchedDoc.file) || undefined : undefined,
+            };
+          }),
         );
       })
       .catch(() => { });
@@ -1204,19 +1215,12 @@ export function CustomerDetail({ id }: { id: string }) {
     if (!custBackendId || !c) return;
     setUploadingAtt(true);
     try {
-      for (const f of Array.from(files)) {
-        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
-        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : ["xls", "xlsx", "csv"].includes(ext) ? "Excel" : ext === "zip" ? "ZIP" : "Word";
-        await api.post("/sales/attachments/", {
-          name: f.name,
-          file_type: fileType,
-          file_size: `${Math.max(0.1, f.size / 1048576).toFixed(1)} MB`,
-          category: "Customer",
-          customer: custBackendId,
-          record_ref: c.id,
-          uploaded_by: currentUser.name,
-        });
-      }
+      await uploadSalesFiles(Array.from(files), {
+        category: "Customers",
+        recordRef: c.id,
+        customerId: custBackendId,
+        customerName: c.name,
+      });
       toast.success(`Attached ${files.length} file(s) to ${c.name}`);
       loadCustomerSubresources(custBackendId, c.id, c.name);
     } catch (err: any) {
@@ -1227,8 +1231,12 @@ export function CustomerDetail({ id }: { id: string }) {
   };
 
   const handleDeleteAttachment = async (attId: string) => {
+    const target = custAttachments.find((x) => x.id === attId);
     try {
       await api.delete(`/sales/attachments/${attId}/`);
+      if (target?.docId) {
+        await api.delete(`/documents/${target.docId}/`).catch(() => {});
+      }
       toast.success("Attachment removed");
       if (custBackendId && c) loadCustomerSubresources(custBackendId, c.id, c.name);
     } catch (err: any) {

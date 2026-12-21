@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Bell, Download, FileText, Plus, Printer, Send } from "lucide-react";
+import { ArrowLeft, Bell, CheckCircle2, Download, FileText, Plus, Printer, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis, Area, AreaChart } from "recharts";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
@@ -12,14 +12,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
-import { lineAmount, lineTax, type Invoice } from "@/data/sales";
-import { api, salesApi, settingsApi } from "@/lib/api";
+import { lineAmount, lineTax, type Attachment, type Invoice } from "@/data/sales";
+import { api, resolveMediaUrl, salesApi, settingsApi } from "@/lib/api";
+import { currentUser } from "@/lib/user";
 import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { companyConfig as company } from "@/config/company";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet } from "./shared";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet, uploadSalesFiles } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const tip = { borderRadius: 8, border: "1px solid var(--color-border)", fontSize: 12 };
@@ -330,6 +331,22 @@ export function SalesInvoices() {
             },
           },
           {
+            label: "Confirm & Post to Accounts",
+            icon: <Send className="size-4" />,
+            show: (i) => i.status === "Draft",
+            onClick: async (i) => {
+              const targetId = i.backendId || i.id;
+              const tid = toast.loading(`Posting ${i.id} to Accounts...`);
+              try {
+                const res = await api.post<any>(`/sales/invoices/${targetId}/post-to-gl/`, {});
+                toast.success(res?.message || `${i.id} confirmed & posted to Journal Entries`, { id: tid });
+                fetchInvoices(page, searchQuery, statusFilter, pageSize);
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to post invoice to Accounts", { id: tid });
+              }
+            },
+          },
+          {
             label: "Send reminder",
             icon: <Bell className="size-4" />,
             show: (i) => Boolean(i.balance && i.balance > 0),
@@ -352,7 +369,20 @@ export function SalesInvoices() {
             },
           },
         ]}
-        form={(i) => <FormGrid fields={[{ label: "Customer", value: i?.customer, wide: true }, { label: "Due date", value: i?.due }, { label: "Customer PO", value: i?.po }, { label: "Salesperson", value: i?.salesperson }, { label: "Status", value: i?.status, options: ["Draft", "Pending", "Partial", "Paid"] }]} />}
+        onSave={async (data, existing) => {
+          if (!existing) return false;
+          const targetId = existing.backendId || existing.id;
+          await api.patch(`/sales/invoices/${targetId}/`, {
+            ...(data["Due date"] ? { due_date: String(data["Due date"]) } : {}),
+            ...(data["Customer PO"] !== undefined ? { customer_po_ref: String(data["Customer PO"]) } : {}),
+            ...(data["Salesperson"] !== undefined ? { salesperson: String(data["Salesperson"]) } : {}),
+            ...(data["Status"] ? { status: String(data["Status"]) } : {}),
+          });
+          toast.success(`${existing.id} updated${data["Status"] !== "Draft" ? " & synced to Accounts" : ""}`);
+          fetchInvoices(page, searchQuery, statusFilter, pageSize);
+          return true;
+        }}
+        form={(i) => <FormGrid fields={[{ label: "Customer", value: i?.customer, wide: true, readOnly: true }, { label: "Due date", value: i?.due, type: "date" }, { label: "Customer PO", value: i?.po, required: false }, { label: "Salesperson", value: i?.salesperson, required: false }, { label: "Status", value: i?.status, options: ["Draft", "Pending", "Partial", "Paid"] }]} />}
         detail={(i) => (
           <div className="space-y-4">
             <DetailGrid items={[["Customer", i.customer], ["Date", i.date], ["Due", i.due], ["PO", i.po], ["Total", inr(i.grand)], ["Balance", inr(i.balance)]]} />
@@ -938,13 +968,22 @@ export function SalesReturns() {
 
   useEffect(() => {
     fetchReturns();
-    api.get<any>("/sales/invoices/")
+    api.get<any>("/sales/invoices/?page_size=200")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        setInvoicesList(list.filter((inv: any) => inv.status !== "Draft"));
+        setInvoicesList(list.filter((inv: any) => !["Draft", "Cancelled"].includes(inv.status)));
       })
       .catch(() => {});
   }, []);
+
+  const invoiceItemOptions = Array.from(
+    new Map(
+      invoicesList
+        .flatMap((inv: any) => inv.lines || [])
+        .filter((l: any) => l?.item)
+        .map((l: any) => [`${l.item}`, `${l.item_code || l.item} - ${l.item_name || l.description || "Item"}`]),
+    ).values(),
+  );
 
   return (
     <>
@@ -955,21 +994,57 @@ export function SalesReturns() {
         entity="return"
         search={(s) => `${s.id} ${s.customer} ${s.invoice} ${s.item}`}
         filters={[{ label: "Status", get: (s) => s.status }, { label: "Reasons", get: (s) => s.reason }]}
+        extraActions={[
+          {
+            label: "Approve & Post (Stock + Accounts)",
+            icon: <CheckCircle2 className="size-4" />,
+            show: (s) => s.status === "Pending",
+            onClick: async (s) => {
+              const target = s.backendId || s.id;
+              const tid = toast.loading(`Approving sales return ${s.id}...`);
+              try {
+                const res = await api.post<any>(`/sales/returns/${target}/approve/`, {});
+                toast.success(res?.message || `${s.id} approved: stock & accounts updated!`, { id: tid });
+                fetchReturns();
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to approve sales return", { id: tid });
+              }
+            },
+          },
+        ]}
         createLabel="New return"
         form={(s) => (
           <FormGrid fields={[
-            { label: "Invoice", value: s?.invoice, options: invoicesList.map((i) => i.code || `INV-${i.id}`), wide: true },
+            { label: "Invoice", value: s?.invoice, options: invoicesList.map((i) => i.code || `INV-${i.id}`), wide: true, readOnly: Boolean(s) },
+            { label: "Item", value: s ? invoiceItemOptions.find((o) => o.includes(s.item)) || invoiceItemOptions[0] : invoiceItemOptions[0], options: invoiceItemOptions.length ? invoiceItemOptions : ["First item on invoice"], wide: true },
             { label: "Reason", value: s?.reason ?? "Defective / Damaged", options: ["Defective / Damaged", "Incorrect item delivered", "Order cancelled by customer", "Quality dissatisfaction", "Other"] },
             { label: "Quantity", value: s?.qty ?? 1, type: "number" },
           ]} />
         )}
-        onSave={async (data) => {
+        onSave={async (data, existing) => {
+          if (existing?.backendId) {
+            if (existing.status === "Approved") {
+              throw new Error("Approved sales returns cannot be modified.");
+            }
+            await api.patch(`/sales/returns/${existing.backendId}/`, {
+              reason: data["Reason"] || existing.reason,
+            });
+            toast.success(`Sales return ${existing.id} updated`);
+            fetchReturns();
+            return;
+          }
           const matchedInv = invoicesList.find((i) => (i.code || `INV-${i.id}`) === data["Invoice"]);
           if (!matchedInv) {
             throw new Error("Please select an active invoice for return");
           }
           const qty = Number(data["Quantity"]) || 1;
-          const invLine = matchedInv.lines?.[0];
+          const selectedItemStr = String(data["Item"] || "");
+          const invLine =
+            (matchedInv.lines || []).find(
+              (l: any) =>
+                selectedItemStr &&
+                (selectedItemStr.startsWith(`${l.item_code} `) || selectedItemStr.includes(l.item_name || "")),
+            ) || matchedInv.lines?.[0];
           const payload: any = {
             invoice: matchedInv.id,
             return_date: new Date().toISOString().slice(0, 10),
@@ -988,10 +1063,14 @@ export function SalesReturns() {
             ];
           }
           await api.post("/sales/returns/", payload);
-          toast.success("Sales return recorded in backend!");
+          toast.success("Sales return saved (Pending). Click 'Approve & Post' to update Stock & Accounts.");
           fetchReturns();
         }}
         onDelete={async (s) => {
+          if (s.status === "Approved") {
+            toast.error("Approved sales returns cannot be deleted.");
+            return;
+          }
           if (s.backendId) {
             await api.delete(`/sales/returns/${s.backendId}/`);
             toast.success(`Sales return ${s.id} removed`);
@@ -1055,10 +1134,10 @@ export function CreditNotes() {
 
   useEffect(() => {
     fetchCreditNotes();
-    api.get<any>("/sales/invoices/")
+    api.get<any>("/sales/invoices/?page_size=200")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        setInvoicesList(list);
+        setInvoicesList(list.filter((inv: any) => !["Draft", "Cancelled"].includes(inv.status)));
       })
       .catch(() => {});
     api.get<any>("/parties/customers/")
@@ -1079,6 +1158,38 @@ export function CreditNotes() {
         removeLabel="Delete"
         extraActions={[
           {
+            label: "Post & Adjust to Accounts",
+            icon: <CheckCircle2 className="size-4" />,
+            show: (c) => c.status === "Pending",
+            onClick: async (c) => {
+              const target = c.backendId || c.id;
+              const tid = toast.loading(`Posting credit note ${c.id} to Accounts...`);
+              try {
+                const res = await api.post<any>(`/sales/credit-notes/${target}/post-to-gl/`, { status: "Adjusted" });
+                toast.success(res?.message || `${c.id} adjusted & posted to Accounts!`, { id: tid });
+                fetchCreditNotes();
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to post credit note", { id: tid });
+              }
+            },
+          },
+          {
+            label: "Mark Refunded & Post",
+            icon: <CheckCircle2 className="size-4" />,
+            show: (c) => c.status === "Pending",
+            onClick: async (c) => {
+              const target = c.backendId || c.id;
+              const tid = toast.loading(`Marking ${c.id} as refunded...`);
+              try {
+                const res = await api.post<any>(`/sales/credit-notes/${target}/post-to-gl/`, { status: "Refunded" });
+                toast.success(res?.message || `${c.id} refunded & posted to Accounts!`, { id: tid });
+                fetchCreditNotes();
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to post credit note refund", { id: tid });
+              }
+            },
+          },
+          {
             label: "Download PDF",
             icon: <Download className="size-4" />,
             onClick: (c) => {
@@ -1098,7 +1209,21 @@ export function CreditNotes() {
             { label: "Reason", value: "Credit adjustment" },
           ]} />
         )}
-        onSave={async (data) => {
+        onSave={async (data, existing) => {
+          if (existing?.backendId) {
+            if (existing.status !== "Pending") {
+              throw new Error("Posted credit notes cannot be edited.");
+            }
+            const amt = Number(data["Amount (₹)"]) || 0;
+            if (amt <= 0) throw new Error("Credit note amount must be greater than zero");
+            await api.patch(`/sales/credit-notes/${existing.backendId}/`, {
+              amount: amt,
+              reason: data["Reason"] || "Credit adjustment",
+            });
+            toast.success(`Credit note ${existing.id} updated`);
+            fetchCreditNotes();
+            return;
+          }
           const amt = Number(data["Amount (₹)"]) || 0;
           if (amt <= 0) {
             throw new Error("Credit note amount must be greater than zero");
@@ -1113,10 +1238,14 @@ export function CreditNotes() {
             reason: data["Reason"] || "Credit adjustment",
             status: "Pending",
           });
-          toast.success("Credit note issued!");
+          toast.success("Credit note created (Pending). Click 'Post & Adjust to Accounts' to apply to ledger.");
           fetchCreditNotes();
         }}
         onDelete={async (c) => {
+          if (c.status !== "Pending") {
+            toast.error("Posted credit notes cannot be deleted.");
+            return;
+          }
           if (c.backendId) {
             await api.delete(`/sales/credit-notes/${c.backendId}/`);
             toast.success(`Credit note ${c.id} deleted`);
@@ -1131,47 +1260,73 @@ export function CreditNotes() {
           { key: "inv", header: "Against", render: (c) => <InvoiceLink id={c.against} /> },
           { key: "amt", header: "Amount", align: "right", sort: (c) => c.amount, render: (c) => inr(c.amount) },
           { key: "adj", header: "Adjusted", align: "right", className: "hidden md:table-cell", render: (c) => inr(c.adjusted) },
-          { key: "status", header: "Status", render: (c) => <StatusBadge status={c.status === "Adjusted" ? "Completed" : "Pending"} /> },
+          { key: "status", header: "Status", render: (c) => <StatusBadge status={c.status} /> },
         ]}
       />
     </>
   );
 }
 
-type SalesAtt = {
-  id: string;
-  name: string;
-  type: "PDF" | "Image" | "Excel" | "Word" | "ZIP";
-  size: string;
-  uploaded: string;
-  by: string;
-  record: string;
-  category: string;
-  customer: string;
-};
+type SalesAtt = Attachment & { docId?: number };
 
 export function SalesAttachments() {
   const [items, setItems] = useState<SalesAtt[]>([]);
 
-  useEffect(() => {
-    api.get<any>("/sales/attachments/")
-      .then((res) => {
-        const list = Array.isArray(res) ? res : (res?.results ?? []);
-        const mapped: SalesAtt[] = list.map((a: any) => ({
-          id: a.code || `ATT-${a.id}`,
-          name: a.name,
-          type: (a.file_type || "PDF") as SalesAtt["type"],
-          size: a.file_size || "1.0 MB",
-          uploaded: a.created_at ? new Date(a.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Recent",
-          by: a.uploaded_by || "System",
-          record: a.record_ref || a.invoice_code || "—",
-          category: a.category,
-          customer: a.customer_name || "—",
-        }));
+  const loadAttachments = () => {
+    Promise.all([
+      api.get<any>("/sales/attachments/?page_size=200").catch(() => []),
+      api.get<any>("/documents/?page_size=200").catch(() => []),
+    ])
+      .then(([attRes, docRes]) => {
+        const list = Array.isArray(attRes) ? attRes : (attRes?.results ?? []);
+        const docs = Array.isArray(docRes) ? docRes : (docRes?.results ?? []);
+        const docByKey = new Map<string, any>();
+        const docByName = new Map<string, any>();
+        for (const d of docs) {
+          if (d?.name) {
+            docByKey.set(`${d.record || ""}::${d.name}`, d);
+            if (!docByName.has(d.name)) docByName.set(d.name, d);
+          }
+        }
+        const mapped: SalesAtt[] = list.map((a: any) => {
+          const rec = a.record_ref || a.invoice_code || a.quotation_code || "";
+          const matchedDoc = docByKey.get(`${rec}::${a.name}`) || docByName.get(a.name);
+          return {
+            id: String(a.id),
+            docId: matchedDoc?.id,
+            name: a.name,
+            type: (a.file_type || "PDF") as SalesAtt["type"],
+            size: a.file_size || "1.0 MB",
+            uploaded: a.created_at ? new Date(a.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Recent",
+            by: a.uploaded_by || "System",
+            record: rec || "—",
+            category: a.category,
+            customer: a.customer_name || "—",
+            fileUrl: matchedDoc?.file ? resolveMediaUrl(matchedDoc.file) || undefined : undefined,
+          };
+        });
         setItems(mapped);
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAttachments();
   }, []);
+
+  const handleDelete = async (attId: string) => {
+    const target = items.find((x) => x.id === attId);
+    try {
+      await api.delete(`/sales/attachments/${attId}/`);
+      if (target?.docId) {
+        await api.delete(`/documents/${target.docId}/`).catch(() => {});
+      }
+      toast.success("Attachment removed");
+      loadAttachments();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete attachment");
+    }
+  };
 
   return (
     <>
@@ -1182,13 +1337,15 @@ export function SalesAttachments() {
         <KpiCard label="Approvals" value={String(items.filter((a) => a.category === "Approval").length)} />
         <KpiCard label="Delivery proofs" value={String(items.filter((a) => a.category === "Delivery confirmation" || a.category === "Customer PO").length)} />
       </div>
-      <AttachmentPanel items={items} title="All sales files" />
+      <AttachmentPanel items={items} title="All sales files" onDelete={handleDelete} />
     </>
   );
 }
 
 export function InvoiceDetail({ id }: { id: string }) {
   const [inv, setInv] = useState<any>(null);
+  const [invAttachments, setInvAttachments] = useState<Attachment[]>([]);
+  const [uploadingAtt, setUploadingAtt] = useState(false);
   const [loading, setLoading] = useState(true);
   const [recordOpen, setRecordOpen] = useState(false);
   const [payAmount, setPayAmount] = useState("");
@@ -1198,6 +1355,40 @@ export function InvoiceDetail({ id }: { id: string }) {
   const [paperSize, setPaperSize] = useState<PaperSize>("A4");
   const [showPrevBalance, setShowPrevBalance] = useState<boolean>(true);
   const [bizSettings, setBizSettings] = useState<Record<string, any>>({});
+
+  const loadInvoiceAttachments = (invoiceObj: any) => {
+    Promise.all([
+      api.get<any>(`/sales/attachments/?invoice=${invoiceObj.id}&page_size=100`).catch(() => []),
+      api.get<any>(`/documents/?record=${encodeURIComponent(invoiceObj.code)}&page_size=100`).catch(() => []),
+    ])
+      .then(([attRes, docRes]) => {
+        const attList = Array.isArray(attRes) ? attRes : (attRes?.results ?? []);
+        const docList = Array.isArray(docRes) ? docRes : (docRes?.results ?? []);
+        const docByName = new Map<string, any>();
+        for (const d of docList) {
+          if (d?.name) docByName.set(String(d.name), d);
+        }
+        setInvAttachments(
+          attList.map((a: any) => {
+            const matchedDoc = docByName.get(String(a.name));
+            return {
+              id: String(a.id),
+              docId: matchedDoc?.id,
+              name: a.name,
+              type: (a.file_type || "PDF") as Attachment["type"],
+              size: a.file_size || "—",
+              uploaded: a.created_at ? new Date(a.created_at).toLocaleDateString() : "Recent",
+              by: a.uploaded_by || currentUser.name,
+              record: a.record_ref || invoiceObj.code,
+              category: a.category || "Invoice",
+              customer: a.customer_name || invoiceObj.customer_name || "Customer",
+              fileUrl: matchedDoc?.file ? resolveMediaUrl(matchedDoc.file) || undefined : undefined,
+            };
+          }),
+        );
+      })
+      .catch(() => setInvAttachments([]));
+  };
 
   const loadInvoice = () => {
     setLoading(true);
@@ -1217,6 +1408,7 @@ export function InvoiceDetail({ id }: { id: string }) {
         if (typeof res.show_previous_balance === "boolean") {
           setShowPrevBalance(res.show_previous_balance);
         }
+        loadInvoiceAttachments(res);
       })
       .catch(() => {
         api.get<any>(`/sales/invoices/?q=${id}`)
@@ -1229,6 +1421,7 @@ export function InvoiceDetail({ id }: { id: string }) {
               if (typeof found.show_previous_balance === "boolean") {
                 setShowPrevBalance(found.show_previous_balance);
               }
+              loadInvoiceAttachments(found);
             } else {
               setInv(null);
             }
@@ -1304,6 +1497,23 @@ export function InvoiceDetail({ id }: { id: string }) {
           <p className="text-sm text-muted-foreground">{inv.customer_name} · {inv.invoice_date}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {inv.status === "Draft" ? (
+            <Button
+              size="sm"
+              onClick={async () => {
+                const tid = toast.loading(`Confirming & posting ${inv.code} to Accounts...`);
+                try {
+                  const res = await api.post<any>(`/sales/invoices/${inv.id}/post-to-gl/`, {});
+                  toast.success(res?.message || `${inv.code} confirmed & posted to Journal Entries`, { id: tid });
+                  loadInvoice();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to post invoice to Accounts", { id: tid });
+                }
+              }}
+            >
+              Confirm &amp; Post to Accounts
+            </Button>
+          ) : null}
           <label className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs">
             <span className="text-muted-foreground">Prev Bal</span>
             <Switch checked={showPrevBalance} onCheckedChange={setShowPrevBalance} aria-label="Show previous balance" />
@@ -1351,6 +1561,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                   extraField5: inv.extra_field_5 || "",
                 },
                 bizSettings,
+                attachments: invAttachments,
                 extraMeta: [
                   ["Status", String(inv.status || "")],
                   ["Due Date", String(inv.due_date || "-")],
@@ -1454,6 +1665,7 @@ export function InvoiceDetail({ id }: { id: string }) {
               extraField5: inv.extra_field_5 || "",
             }}
             bizSettings={bizSettings}
+            attachments={invAttachments}
             extraMeta={[
               ["Due Date", String(inv.due_date || "—")],
               ["PO Ref", String(inv.customer_po_ref || "—")],
@@ -1469,6 +1681,43 @@ export function InvoiceDetail({ id }: { id: string }) {
                 <TableBody>{pays.map((p: any) => <TableRow key={p.id}><TableCell className="font-medium">{p.code || `RCPT-${p.id}`}</TableCell><TableCell className="text-muted-foreground">{p.payment_date}</TableCell><TableCell>{p.payment_mode} · <M>{p.reference_number || "—"}</M></TableCell><TableCell className="text-right tabular">{inr(Number(p.amount) || 0)}</TableCell><TableCell><StatusBadge status={p.status} /></TableCell></TableRow>)}</TableBody></Table>
             )}
           </Panel>
+          <AttachmentPanel
+            compact
+            title="Invoice attachments"
+            items={invAttachments}
+            uploading={uploadingAtt}
+            onUpload={async (files) => {
+              setUploadingAtt(true);
+              try {
+                await uploadSalesFiles(Array.from(files), {
+                  category: "Invoice",
+                  recordRef: inv.code,
+                  customerId: inv.customer,
+                  invoiceId: inv.id,
+                  customerName: inv.customer_name,
+                });
+                toast.success(`Attached ${files.length} file(s)`);
+                loadInvoiceAttachments(inv);
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to upload invoice attachment");
+              } finally {
+                setUploadingAtt(false);
+              }
+            }}
+            onDelete={async (attId) => {
+              const target = invAttachments.find((x) => x.id === attId);
+              try {
+                await api.delete(`/sales/attachments/${attId}/`);
+                if (target?.docId) {
+                  await api.delete(`/documents/${target.docId}/`).catch(() => {});
+                }
+                toast.success("Attachment removed");
+                loadInvoiceAttachments(inv);
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to delete attachment");
+              }
+            }}
+          />
         </div>
         <div className="space-y-4">
           <Panel title="Customer">

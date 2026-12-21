@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { escapeHtml, inr } from "@/lib/format";
-import { downloadTabularExport, openPrintHtml, type PaperSize } from "@/lib/download";
+import { downloadAuthedFile, downloadTabularExport, openPrintHtml, type PaperSize } from "@/lib/download";
 import { currentUser } from "@/lib/user";
 import { defaultTerms, lineAmount, lineTax, totals, customers, products, type Attachment, type Line } from "@/data/sales";
 
@@ -44,6 +44,17 @@ export async function uploadSalesFiles(
   files: File[],
   opts: { category: string; recordRef: string; customerId?: number | null; quotationId?: number | null; invoiceId?: number | null; customerName?: string },
 ): Promise<void> {
+  const docCategory =
+    opts.category === "Invoice" || opts.category === "Sales"
+      ? "Sales"
+      : opts.category === "Quotation" || opts.category === "Quotations"
+      ? "Quotations"
+      : opts.category === "Customer" || opts.category === "Customers"
+      ? "Customers"
+      : opts.category === "Purchases" || opts.category === "Purchase Bill"
+      ? "Purchases"
+      : "Other";
+
   for (const f of files) {
     const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
     const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? "Image" : ["xls", "xlsx", "csv"].includes(ext) ? "Excel" : ext === "zip" ? "ZIP" : "Word";
@@ -51,13 +62,15 @@ export async function uploadSalesFiles(
     fd.append("file", f);
     fd.append("name", f.name);
     fd.append("type", fileType);
-    fd.append("category", opts.category);
+    fd.append("category", docCategory);
     fd.append("record", opts.recordRef);
     fd.append("related", opts.customerName || opts.recordRef);
     try {
       await api.post("/documents/", fd);
-    } catch {
-      // Fall back quietly if documents permission is restricted for this role
+    } catch (err: any) {
+      if (err?.status !== 403) {
+        toast.error(err?.message || `Failed to upload file ${f.name}`);
+      }
     }
     await api.post("/sales/attachments/", {
       name: f.name,
@@ -116,6 +129,10 @@ export function AttachmentPanel({
   };
 
   const handleDownload = (a: Attachment) => {
+    if (a.docId) {
+      void downloadAuthedFile(`/documents/${a.docId}/download/`, a.name, `Downloading ${a.name}...`);
+      return;
+    }
     if (a.fileUrl) {
       const link = document.createElement("a");
       link.href = a.fileUrl;
@@ -142,7 +159,26 @@ export function AttachmentPanel({
               const Icon = typeIcon[a.type] || FileText;
               return (
                 <TableRow key={a.id}>
-                  <TableCell><div className="flex items-center gap-2"><Icon className="size-4 shrink-0 text-accent" /><div className="min-w-0"><p className="max-w-64 truncate font-medium">{a.name}</p><p className="text-xs text-muted-foreground">{a.size}{a.record !== "—" ? ` · ${a.record}` : ""}</p></div></div></TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2.5">
+                      {a.type === "Image" && a.fileUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreview(a)}
+                          className="shrink-0 overflow-hidden rounded border border-border bg-muted/30 transition-opacity hover:opacity-80"
+                          title={`Click to view ${a.name}`}
+                        >
+                          <img src={a.fileUrl} alt={a.name} className="size-10 object-cover" />
+                        </button>
+                      ) : (
+                        <Icon className="size-4 shrink-0 text-accent" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="max-w-64 truncate font-medium">{a.name}</p>
+                        <p className="text-xs text-muted-foreground">{a.size}{a.record !== "—" ? ` · ${a.record}` : ""}</p>
+                      </div>
+                    </div>
+                  </TableCell>
                   <TableCell className="text-muted-foreground">{a.type}</TableCell>
                   {compact ? null : <TableCell className="hidden md:table-cell text-muted-foreground">{a.category}</TableCell>}
                   <TableCell className="hidden sm:table-cell text-muted-foreground">{a.uploaded}</TableCell>
@@ -1070,6 +1106,7 @@ export function printDocumentSheet(opts: {
   paymentMode?: string;
   transportDetails?: TransportDetailsPrint;
   bizSettings?: Record<string, any>;
+  attachments?: Attachment[];
 }) {
   const t = totals(opts.lines, opts.received ?? 0);
   const rawSum = t.sub + t.tax;
@@ -1214,7 +1251,23 @@ export function printDocumentSheet(opts: {
           <div style="margin-top:26px;border-top:1px dashed #64748b;padding-top:3px;font-weight:600;">${escapeHtml(sigLabel)}</div>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${(() => {
+      const imgs = (opts.attachments || []).filter((a) => a.type === "Image" && a.fileUrl);
+      if (!imgs.length) return "";
+      const cards = imgs
+        .map(
+          (img) => `<div style="border:1px solid #cbd5e1;border-radius:4px;padding:6px;text-align:center;background:#fff;">
+            <img src="${escapeHtml(img.fileUrl || "")}" alt="${escapeHtml(img.name)}" style="max-width:100%;max-height:220px;object-fit:contain;margin:0 auto 4px;display:block;" />
+            <div style="font-size:10px;color:#475569;word-break:break-all;">${escapeHtml(img.name)}</div>
+          </div>`,
+        )
+        .join("");
+      return `<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:4px;padding:8px;page-break-inside:avoid;">
+        <div style="font-size:11px;font-weight:700;color:#1e40af;margin-bottom:6px;">Attached Images / Supporting Proofs (${imgs.length})</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">${cards}</div>
+      </div>`;
+    })()}`;
 
   openPrintHtml(`${opts.title} — ${opts.number}`, body, `${opts.number} · ${opts.date}`, {
     paper: opts.paper || "A4",
@@ -1238,6 +1291,7 @@ export function DocumentSheet({
   transportDetails,
   bizSettings,
   extraMeta,
+  attachments,
 }: {
   title: string;
   number: string;
@@ -1254,6 +1308,7 @@ export function DocumentSheet({
   transportDetails?: TransportDetailsPrint;
   bizSettings?: Record<string, any>;
   extraMeta?: [string, string][];
+  attachments?: Attachment[];
 }) {
   const c = customerInfo ?? customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered", phone: "" };
   const t = totals(lines, received ?? 0);
@@ -1409,6 +1464,29 @@ export function DocumentSheet({
           <p className="mt-6 border-t border-dashed border-border pt-1 font-medium text-foreground">{sigLabel}</p>
         </div>
       </div>
+      {(attachments || []).some((a) => a.type === "Image" && a.fileUrl) ? (
+        <div className="border-t border-border p-3 bg-card">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-primary">
+            Attached Photos ({(attachments || []).filter((a) => a.type === "Image" && a.fileUrl).length})
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+            {(attachments || [])
+              .filter((a) => a.type === "Image" && a.fileUrl)
+              .map((img) => (
+                <a
+                  key={img.id}
+                  href={img.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group overflow-hidden rounded border border-border bg-muted/20 p-1.5 text-center transition-colors hover:border-primary"
+                >
+                  <img src={img.fileUrl} alt={img.name} className="h-24 w-full rounded object-contain" />
+                  <p className="mt-1 truncate text-[10px] text-muted-foreground group-hover:text-foreground">{img.name}</p>
+                </a>
+              ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

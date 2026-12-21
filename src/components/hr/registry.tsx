@@ -5,6 +5,7 @@ import * as P from "./payroll-sections";
 import * as A from "./attendance-sections";
 import * as SA from "./self-attendance";
 import * as T from "./travel-sections";
+import { ExpenseClaims } from "./expense-claims";
 import * as C from "./automation-sections";
 
 type Sec = Section & { component: ComponentType; description: string };

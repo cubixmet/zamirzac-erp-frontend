@@ -1307,6 +1307,7 @@ export function QuoteDetail({ id }: { id: string }) {
                 partyGstin: q.customerGstin || "",
                 lines: q.lines,
                 paper: paperSize,
+                attachments: quoteAttachments,
                 extraMeta: [["Valid Till", q.validTill], ["Status", q.status]],
               })
             }
@@ -1376,6 +1377,7 @@ export function QuoteDetail({ id }: { id: string }) {
               gstin: q.customerGstin || "Unregistered",
             }}
             lines={q.lines}
+            attachments={quoteAttachments}
             extra={
               <div className="sm:text-right">
                 <p className="text-xs text-muted-foreground">Validity</p>

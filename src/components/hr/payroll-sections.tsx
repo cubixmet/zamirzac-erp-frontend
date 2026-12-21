@@ -75,6 +75,7 @@ function mapBackendSlip(s: any): LiveSlip {
     special: Number(s.special) || 0,
     overtime: Number(s.overtime) || 0,
     ta: Number(s.ta) || 0,
+    reimbursement: Number(s.reimbursement) || 0,
     adjust: Number(s.adjust) || 0,
     gross: Number(s.gross) || 0,
     pf: Number(s.pf) || 0,
@@ -514,6 +515,7 @@ export function MonthlyPayroll() {
           { key: "al", header: "Allowances", align: "right", render: (s) => inr(s.hra + s.conveyance + s.special) },
           { key: "ot", header: "Overtime", align: "right", sort: (s) => s.overtime, render: (s) => (s.overtime ? inr(s.overtime) : <M>—</M>) },
           { key: "ta", header: "Travel", align: "right", sort: (s) => s.ta, render: (s) => (s.ta ? inr(s.ta) : <M>—</M>) },
+          { key: "reimb", header: "Expense Bills", align: "right", sort: (s) => s.reimbursement || 0, render: (s) => (s.reimbursement ? inr(s.reimbursement) : <M>—</M>) },
           { key: "adj", header: "Adjust.", align: "right", render: (s) => (s.adjust ? inr(s.adjust) : <M>—</M>) },
           { key: "g", header: "Gross", align: "right", sort: (s) => s.gross, render: (s) => inr(s.gross) },
           { key: "d", header: "Deductions", align: "right", sort: (s) => s.deductions, render: (s) => <span className="text-destructive">{inr(s.deductions)}</span> },
@@ -522,7 +524,7 @@ export function MonthlyPayroll() {
         footer={(r) => (
           <tfoot className="border-t border-border bg-muted/40 font-semibold">
             <tr>
-              <td colSpan={6} className="p-3 text-right text-sm">
+              <td colSpan={7} className="p-3 text-right text-sm">
                 Total ({r.length})
               </td>
               <td className="p-3 text-right text-sm tabular">{inr(sum(r, (s) => s.gross))}</td>
@@ -588,6 +590,7 @@ export function printPayslip(slip: Slip, e: any, paper: PaperSize = "A4") {
     ["Special allowance", slip.special],
     ["Overtime", slip.overtime],
     ["Travel allowance", slip.ta],
+    ["Expense reimbursements (bills)", slip.reimbursement || 0],
     ["Other adjustments", slip.adjust],
   ];
   const ded: [string, number][] = [
@@ -702,6 +705,7 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
     ["Special allowance", slip.special],
     ["Overtime", slip.overtime],
     ["Travel allowance", slip.ta],
+    ["Expense reimbursements (bills)", slip.reimbursement || 0],
     ["Other adjustments", slip.adjust],
   ];
   const ded: [string, number][] = [

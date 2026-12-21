@@ -34,7 +34,7 @@ export const customerPayments: any[] = [];
 export const salesReturns: any[] = [];
 export const creditNotes: any[] = [];
 
-export type Attachment = { id: string; name: string; type: "PDF" | "Image" | "Excel" | "Word" | "ZIP"; size: string; uploaded: string; by: string; record: string; category: string; customer: string; fileUrl?: string };
+export type Attachment = { id: string; docId?: number; name: string; type: "PDF" | "Image" | "Excel" | "Word" | "ZIP"; size: string; uploaded: string; by: string; record: string; category: string; customer: string; fileUrl?: string };
 export const attachments: Attachment[] = [];
 
 export type QuoteStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Expired" | "Converted";

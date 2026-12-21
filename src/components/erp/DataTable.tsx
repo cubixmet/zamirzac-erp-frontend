@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { GstinInsight } from "./GstinInsight";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -473,7 +474,8 @@ export function DataTable<T>({
                   setSaving(false);
                 }
               } else {
-                toast.success(editing === "new" ? `New ${entity} created` : `${entity} updated`);
+                toast.error(`Cannot save ${entity}: no backend save handler is wired.`);
+                return;
               }
               setEditing(null);
             }}
@@ -539,12 +541,45 @@ export function DetailGrid({ items }: { items: [string, ReactNode][] }) {
   );
 }
 
+function GstinFormInput({
+  name,
+  defaultValue,
+  required,
+  readOnly,
+  disabled,
+}: {
+  name: string;
+  defaultValue?: string | number | undefined;
+  required: boolean;
+  readOnly?: boolean | undefined;
+  disabled?: boolean | undefined;
+}) {
+  const [val, setVal] = useState(defaultValue ? String(defaultValue) : "");
+  return (
+    <div>
+      <Input
+        name={name}
+        value={val}
+        onChange={(e) => setVal(e.target.value.toUpperCase())}
+        placeholder="Optional 15-char GSTIN"
+        required={required}
+        aria-required={required}
+        readOnly={readOnly}
+        disabled={disabled}
+        className="h-9 uppercase font-mono"
+      />
+      <GstinInsight gstin={val} />
+    </div>
+  );
+}
+
 /** Declarative form fields. The first field is required unless `required: false`; set `required` on others as needed. */
 export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; required?: boolean; readOnly?: boolean; disabled?: boolean; min?: number; step?: string | number }[] }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {fields.map((f, i) => {
         const req = f.required ?? (i === 0 && !f.options && !f.readOnly && !f.disabled);
+        const isGstin = !f.options && f.label.trim().toUpperCase() === "GSTIN";
         return (
           <label key={f.label} className={cn("grid min-w-0 gap-1.5 text-sm", f.wide && "sm:col-span-2")}>
             <span className="text-xs font-medium text-foreground/80">
@@ -556,6 +591,14 @@ export function FormGrid({ fields }: { fields: { label: string; value?: string |
                 <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                 <SelectContent>{f.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
               </Select>
+            ) : isGstin ? (
+              <GstinFormInput
+                name={f.label}
+                defaultValue={f.value}
+                required={req}
+                readOnly={f.readOnly}
+                disabled={f.disabled}
+              />
             ) : (
               <Input
                 name={f.label}

@@ -385,18 +385,6 @@ const gstDetail = (r: GstInvoice) => (
   ]} />
 );
 
-const gstForm = (r: GstInvoice | null) => (
-  <FormGrid fields={[
-    { label: "Party", value: r?.party, wide: true },
-    { label: "GSTIN", value: r?.gstin },
-    { label: "Invoice date", value: r?.iso ?? new Date().toISOString().slice(0, 10), type: "date" },
-    { label: "HSN/SAC", value: r?.hsn },
-    { label: "GST rate", value: r ? `${r.rate}%` : "18%", options: ["0%", "5%", "12%", "18%", "28%"] },
-    { label: "Taxable value (₹)", value: r?.taxable, type: "number" },
-    { label: "Place of supply", value: r?.place || "Kerala (32)", options: ["Kerala (32)", "Tamil Nadu (33)", "Karnataka (29)", "Other state"] },
-  ]} />
-);
-
 function GstTable({ rows, partyLabel, title, description }: { rows: GstInvoice[]; partyLabel: string; title: string; description: string }) {
   return (
     <>
@@ -417,7 +405,7 @@ function GstTable({ rows, partyLabel, title, description }: { rows: GstInvoice[]
         searchPlaceholder="Search invoice, party or GSTIN"
         filters={[{ label: "Rates", get: (r) => `${r.rate}%` }, { label: "Status", get: (r) => r.status }]}
         detail={gstDetail}
-        form={gstForm}
+        removeLabel={null}
         footer={(rs) => (
           <TableFooter>
             <TableRow>

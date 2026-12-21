@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, Printer, RefreshCw, RotateCcw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid, FormGrid } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
-import { AttachmentPanel, Field } from "@/components/sales/shared";
+import { AttachmentPanel, Field, printDocumentSheet } from "@/components/sales/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,7 +21,7 @@ import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
 import type { Attachment } from "@/data/sales";
 import { items, itemName, pTotals, purchaseAttachments, purchaseOrders, purchaseReturns, supplierPayments, suppliers, type Bill, type PLine, type PO, type PurchaseReturn } from "@/data/ops";
-import { ops, useOps } from "@/data/ops-store";
+import { hydrateOpsFromApi, ops, useOps } from "@/data/ops-store";
 import { QuickCreateBranchDialog, QuickCreateProductDialog, QuickCreateSupplierDialog } from "@/components/erp/QuickCreateModals";
 import { LineEditor, Steps, axis, chartColors, k, sum, tip } from "./common";
 
@@ -328,6 +328,17 @@ export function PurchaseOrders() {
             icon: <Download className="size-4" />,
             onClick: (p) => {
               void downloadAuthedFile(`/purchases/orders/${p.backendId || p.id}/pdf/`, `${p.id}.pdf`, `Downloading ${p.id} PDF...`);
+            },
+          },
+          {
+            label: "Convert to bill",
+            icon: <FileText className="size-4" />,
+            show: (p) => p.status !== "Cancelled",
+            onClick: (p) => {
+              if (typeof sessionStorage !== "undefined") {
+                sessionStorage.setItem("pending_po_convert", String(p.backendId || p.id));
+              }
+              nav({ to: "/purchase/$section", params: { section: "new-bill" } });
             },
           },
           { label: "Mark as received", icon: <Check className="size-4" />, show: (p) => p.status === "Sent" || p.status === "Partially Received", onClick: async (p) => {
@@ -864,6 +875,45 @@ function BillReview({
 }) {
   const [confirm, setConfirm] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [billDocs, setBillDocs] = useState<Attachment[]>([]);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
+  const loadBillDocs = (b: Bill) => {
+    api.get<any>("/documents/?category=Purchases&page_size=200")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        const matched = list.filter(
+          (d: any) =>
+            d.record === b.id ||
+            (b.supplierBillNo && b.supplierBillNo !== "—" && d.record === b.supplierBillNo),
+        );
+        setBillDocs(
+          matched.map((d: any) => ({
+            id: String(d.id),
+            docId: d.id,
+            name: d.name,
+            type: (d.type || "PDF") as Attachment["type"],
+            size: d.size || "—",
+            uploaded: d.date || "Recent",
+            by: d.by || "System",
+            record: d.record || b.id,
+            category: d.category || "Purchases",
+            customer: d.related || b.supplier,
+            fileUrl: d.file ? resolveMediaUrl(d.file) || undefined : undefined,
+          })),
+        );
+      })
+      .catch(() => setBillDocs([]));
+  };
+
+  useEffect(() => {
+    if (bill) {
+      loadBillDocs(bill);
+    } else {
+      setBillDocs([]);
+    }
+  }, [bill?.id]);
+
   if (!bill) return null;
   const idx = stageIdx(bill.stage);
 
@@ -872,6 +922,7 @@ function BillReview({
       setUpdating(true);
       const targetId = bill.backendId || bill.id;
       await api.patch(`/purchases/bills/${targetId}/`, { stage: newStage });
+      void hydrateOpsFromApi();
       toast.success(`${bill.id} updated to stage: ${newStage}`);
       onUpdated?.();
       onClose();
@@ -879,6 +930,40 @@ function BillReview({
       toast.error(err?.message || `Failed to update ${bill.id}`);
     } finally {
       setUpdating(false);
+    }
+  };
+
+  const handleUploadBillDocs = async (files: FileList) => {
+    setUploadingDoc(true);
+    try {
+      for (const f of Array.from(files)) {
+        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? "Image" : "PDF";
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("name", f.name);
+        fd.append("type", fileType);
+        fd.append("category", "Purchases");
+        fd.append("record", bill.id);
+        fd.append("related", bill.supplier || bill.id);
+        await api.post("/documents/", fd);
+      }
+      toast.success(`Uploaded ${files.length} bill file(s)`);
+      loadBillDocs(bill);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload bill attachment");
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  const handleDeleteBillDoc = async (docId: string) => {
+    try {
+      await api.delete(`/documents/${docId}/`);
+      toast.success("Attachment removed");
+      loadBillDocs(bill);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove attachment");
     }
   };
 
@@ -895,7 +980,7 @@ function BillReview({
   return (
     <>
       <Dialog open onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{bill.id} · {bill.supplier}</DialogTitle>
             <DialogDescription>Supplier bill {bill.supplierBillNo} · GSTIN {bill.gstin}</DialogDescription>
@@ -914,12 +999,65 @@ function BillReview({
           <div className="max-h-64 overflow-auto rounded-md border border-border">
             <LineEditor lines={bill.lines} onChange={() => {}} catalog={[]} readOnly />
           </div>
+          <AttachmentPanel
+            compact
+            title="Attached bill images & PDFs"
+            items={billDocs}
+            uploading={uploadingDoc}
+            onUpload={handleUploadBillDocs}
+            onDelete={handleDeleteBillDoc}
+          />
           {bill.stage === "Posted" ? (
             <p className="flex items-center gap-2 text-sm text-success">
               <CheckCircle2 className="size-4" /> Stock received and purchase journal posted.
             </p>
           ) : null}
-          <DialogFooter>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() =>
+                printDocumentSheet({
+                  title: "PURCHASE BILL",
+                  number: bill.id,
+                  date: bill.date,
+                  partyName: bill.supplier,
+                  partyGstin: bill.gstin || "",
+                  lines: bill.lines.map((l) => ({
+                    code: l.code,
+                    name: itemName(l.code),
+                    description: "",
+                    qty: l.qty,
+                    unit: items.find((i) => i.code === l.code)?.unit || "Nos",
+                    rate: l.rate,
+                    defaultRate: l.rate,
+                    discount: l.discount,
+                    tax: l.tax,
+                  })),
+                  received: bill.paid,
+                  paper: "A4",
+                  attachments: billDocs,
+                  extraMeta: [
+                    ["Supplier Bill No", bill.supplierBillNo || "—"],
+                    ["Stage", bill.stage],
+                    ["Against PO", bill.po || "—"],
+                  ],
+                })
+              }
+            >
+              <Printer className="size-4" /> Print (A4)
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
+                void downloadAuthedFile(
+                  `/purchases/bills/${bill.backendId || bill.id}/pdf/`,
+                  `${bill.id}.pdf`,
+                  `Downloading ${bill.id} PDF...`,
+                )
+              }
+            >
+              <Download className="size-4" /> PDF
+            </Button>
             <Button variant="outline" onClick={onClose} disabled={updating}>Close</Button>
             {bill.stage !== "Posted" ? (
               <Button onClick={advance} disabled={updating}>
@@ -979,18 +1117,30 @@ export function NewBill() {
   const [prodQuickOpen, setProdQuickOpen] = useState(false);
   const [branchQuickOpen, setBranchQuickOpen] = useState(false);
   const [billFiles, setBillFiles] = useState<File[]>([]);
+  const [linkedPoId, setLinkedPoId] = useState<number | null>(null);
   const billFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    const pendingPo =
+      params.get("po") ||
+      (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("pending_po_convert") : null);
+    if (pendingPo && typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("pending_po_convert");
+    }
+
     Promise.all([
-      api.get<any>("/parties/suppliers/"),
-      api.get<any>("/catalog/items/"),
+      api.get<any>("/parties/suppliers/?page_size=200"),
+      api.get<any>("/catalog/items/?page_size=200"),
       api.get<any>("/branches/?active_only=true").catch(() => []),
-    ]).then(([supRes, itemRes, branchRes]) => {
+      pendingPo ? api.get<any>(`/purchases/orders/${pendingPo}/`).catch(() => null) : Promise.resolve(null),
+    ]).then(([supRes, itemRes, branchRes, poData]) => {
       const bList = Array.isArray(branchRes) ? branchRes : (branchRes?.results ?? []);
       setBranchesList(bList);
       const userBranchId = getStoredUser()?.branch_id;
-      if (userBranchId && bList.some((b: any) => String(b.id) === String(userBranchId))) {
+      if (poData?.branch) {
+        setBranchId(String(poData.branch));
+      } else if (userBranchId && bList.some((b: any) => String(b.id) === String(userBranchId))) {
         setBranchId(String(userBranchId));
       } else if (bList.length > 0) {
         setBranchId(String(bList[0].id));
@@ -1007,7 +1157,10 @@ export function NewBill() {
         status: s.status || "Active",
       }));
       setSuppliersList(mappedSups);
-      if (mappedSups.length > 0) {
+      if (poData?.supplier) {
+        setSupplierId(String(poData.supplier));
+        setLinkedPoId(Number(poData.id) || null);
+      } else if (mappedSups.length > 0) {
         setSupplierId(mappedSups[0].id);
       }
 
@@ -1034,7 +1187,17 @@ export function NewBill() {
         location: "Kalamassery Main",
       }));
       setCatalogItems(mappedItems);
-      if (mappedItems.length > 0) {
+      if (poData?.lines?.length) {
+        setLines(
+          poData.lines.map((l: any) => ({
+            code: l.item_code || mappedItems.find((ci: any) => ci.backendId === l.item)?.code || mappedItems[0]?.code || "",
+            qty: Number(l.quantity) || 1,
+            rate: Number(l.unit_price) || 0,
+            discount: Number(l.discount_percentage) || 0,
+            tax: Number(l.tax_rate) || 18,
+          })),
+        );
+      } else if (mappedItems.length > 0) {
         setLines([
           {
             code: mappedItems[0].code,
@@ -1103,6 +1266,9 @@ export function NewBill() {
         paid_amount: String(paid || 0),
         lines: linesPayload,
       };
+      if (linkedPoId) {
+        payload["purchase_order"] = linkedPoId;
+      }
       if (branchId) {
         payload["branch"] = Number(branchId);
       } else if (branchesList.length > 1 && stage === "Posted") {
@@ -1112,19 +1278,29 @@ export function NewBill() {
 
       const res = await api.post<any>("/purchases/bills/", payload);
       if (billFiles.length) {
+        let uploadFailures = 0;
         for (const f of billFiles) {
           const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
-          const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : "PDF";
+          const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? "Image" : "PDF";
           const fd = new FormData();
           fd.append("file", f);
           fd.append("name", f.name);
           fd.append("type", fileType);
-          fd.append("category", "Purchase Bill");
+          fd.append("category", "Purchases");
           fd.append("record", res?.code || billNo.trim());
           fd.append("related", sup?.name || billNo.trim());
-          await api.post("/documents/", fd).catch(() => {});
+          try {
+            await api.post("/documents/", fd);
+          } catch (uploadErr: any) {
+            uploadFailures += 1;
+            toast.error(uploadErr?.message || `Failed to save bill image ${f.name}`);
+          }
+        }
+        if (uploadFailures === 0) {
+          toast.success(`Saved ${billFiles.length} bill attachment(s)`);
         }
       }
+      void hydrateOpsFromApi();
       toast.success(`Purchase bill ${res?.code || ""} created successfully`);
       nav({ to: "/purchase/$section", params: { section: "bills" } });
     } catch (err: any) {
@@ -2407,11 +2583,11 @@ export function PurchaseReturns() {
   useEffect(() => {
     fetchReturns();
     Promise.all([
-      api.get<any>("/purchases/bills/"),
-      api.get<any>("/catalog/items/"),
+      api.get<any>("/purchases/bills/?page_size=200"),
+      api.get<any>("/catalog/items/?page_size=200"),
     ]).then(([bRes, iRes]) => {
       const rawBills = Array.isArray(bRes) ? bRes : (bRes?.results ?? []);
-      setBillsList(rawBills);
+      setBillsList(rawBills.filter((b: any) => ["Confirmed", "Posted"].includes(b.stage)));
       const rawItems = Array.isArray(iRes) ? iRes : (iRes?.results ?? []);
       setCatalogItems(rawItems);
     }).catch((err) => {
@@ -2420,8 +2596,8 @@ export function PurchaseReturns() {
   }, []);
 
   const billOptions = billsList.length
-    ? billsList.map((b) => `${b.code} · ${b.supplier_name || "Supplier"}`)
-    : ["No bills available"];
+    ? billsList.map((b) => `${b.code} · ${b.supplier_name || "Supplier"} (${b.stage})`)
+    : ["No posted/confirmed bills available"];
 
   const itemOptions = catalogItems.length
     ? catalogItems.map((i) => `${i.code} - ${i.name}`)
@@ -2480,7 +2656,7 @@ export function PurchaseReturns() {
       };
 
       const res = await api.post<any>("/purchases/returns/", payload);
-      toast.success(`Purchase return ${res?.code || ""} created successfully`);
+      toast.success(`Purchase return ${res?.code || ""} saved (Pending). Click 'Approve & Issue Debit Note' to update Stock & Accounts.`);
       await fetchReturns();
       return true;
     } catch (err: any) {
@@ -2518,6 +2694,35 @@ export function PurchaseReturns() {
           search={(r) => `${r.id} ${r.supplier} ${r.bill} ${r.itemName || itemName(r.code)}`}
           date={(r) => r.iso}
           filters={[{ label: "Statuses", get: (r) => r.status }]}
+          extraActions={[
+            {
+              label: "Approve & Issue Debit Note",
+              icon: <CheckCircle2 className="size-4" />,
+              show: (r) => r.status === "Pending",
+              onClick: async (r) => {
+                const target = r.backendId || r.id;
+                const tid = toast.loading(`Approving purchase return ${r.id}...`);
+                try {
+                  const res = await api.post<any>(`/purchases/returns/${target}/approve/`, {});
+                  toast.success(res?.message || `${r.id} approved: stock deducted & Debit Note posted!`, { id: tid });
+                  fetchReturns();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to approve purchase return", { id: tid });
+                }
+              },
+            },
+          ]}
+          onDelete={async (r) => {
+            if (r.status !== "Pending") {
+              toast.error("Approved purchase returns cannot be deleted.");
+              return;
+            }
+            if (r.backendId) {
+              await api.delete(`/purchases/returns/${r.backendId}/`);
+              toast.success(`Purchase return ${r.id} removed`);
+              fetchReturns();
+            }
+          }}
           columns={[
             {
               key: "id",
@@ -2872,10 +3077,93 @@ export function SupplierPayments() {
 }
 
 export function PurchaseAttachments() {
+  const [docs, setDocs] = useState<Attachment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+
+  const loadPurchaseDocs = () => {
+    setLoading(true);
+    api.get<any>("/documents/?category=Purchases&page_size=200")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setDocs(
+          list.map((d: any) => ({
+            id: String(d.id),
+            docId: d.id,
+            name: d.name,
+            type: (d.type || "PDF") as Attachment["type"],
+            size: d.size || "—",
+            uploaded: d.date || "Recent",
+            by: d.by || "System",
+            record: d.record || "—",
+            category: d.category || "Purchases",
+            customer: d.related || "—",
+            fileUrl: d.file ? resolveMediaUrl(d.file) || undefined : undefined,
+          })),
+        );
+      })
+      .catch((err: any) => {
+        toast.error(err?.message || "Failed to load purchase attachments");
+        setDocs([]);
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadPurchaseDocs();
+  }, []);
+
+  const handleUpload = async (files: FileList) => {
+    setUploading(true);
+    try {
+      for (const f of Array.from(files)) {
+        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? "Image" : "PDF";
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("name", f.name);
+        fd.append("type", fileType);
+        fd.append("category", "Purchases");
+        fd.append("record", "Purchase");
+        fd.append("related", "Purchase Attachment");
+        await api.post("/documents/", fd);
+      }
+      toast.success(`Uploaded ${files.length} purchase file(s)`);
+      loadPurchaseDocs();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload purchase file");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (docId: string) => {
+    try {
+      await api.delete(`/documents/${docId}/`);
+      toast.success("Attachment deleted");
+      loadPurchaseDocs();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete attachment");
+    }
+  };
+
   return (
     <>
       <SectionHeader title="Purchase attachments" description="Supplier invoices, bill photos, delivery challans and e-way bills." />
-      {purchaseAttachments.length ? <AttachmentPanel items={purchaseAttachments as Attachment[]} title="All purchase files" /> : <EmptyState title="No files yet" description="Attach supplier bills from a purchase bill." />}
+      {loading ? (
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="size-6 animate-spin text-accent" />
+          <span className="ml-2 text-sm text-muted-foreground">Loading purchase attachments…</span>
+        </div>
+      ) : (
+        <AttachmentPanel
+          items={docs}
+          title="All purchase files"
+          uploading={uploading}
+          onUpload={handleUpload}
+          onDelete={handleDelete}
+        />
+      )}
     </>
   );
 }

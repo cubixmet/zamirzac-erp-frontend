@@ -90,6 +90,7 @@ const baseToModule: Record<string, PermModule> = {
   "/manufacturing": "Manufacturing",
   "/employees": "Employees",
   "/attendance": "Attendance",
+  "/expenses": "Attendance",
   "/travel": "Employees",
   "/payroll": "Payroll",
   "/automation": "Automation",
@@ -112,6 +113,14 @@ export function canAccessModule(role: Role, path: string): boolean {
   if (!role || role.id === "ROLE-GUEST" || role.name === "Guest") return false;
   if (path === "/" || path === "/notifications") return true;
   if (role.system || role.name === "Administrator") return true;
+  if (path === "/expenses" || path.startsWith("/expenses/")) {
+    return Boolean(
+      role.matrix["Attendance"]?.View ||
+      role.matrix["Employees"]?.View ||
+      role.matrix["Payroll"]?.View ||
+      role.matrix["Accounting"]?.View,
+    );
+  }
   const mod = moduleForBase(path);
   if (!mod) return true;
   return !!role.matrix[mod]?.View;

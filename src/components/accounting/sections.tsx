@@ -570,18 +570,27 @@ function JournalForm({ j, accountOptions = [] }: { j: Journal | null; accountOpt
     </div>
   );
 }
+type LiveJournal = Journal & { entryType?: string; backendId?: number };
+
 export function JournalEntries() {
-  const [entryRows, setEntryRows] = useState<Journal[]>([]);
+  const [entryRows, setEntryRows] = useState<LiveJournal[]>([]);
   const [accountOptions, setAccountOptions] = useState<string[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [entryTypeFilter, setEntryTypeFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadJournalEntries = (p = page, q = searchQuery, status = statusFilter, size = pageSize) => {
+  const loadJournalEntries = (
+    p = page,
+    q = searchQuery,
+    status = statusFilter,
+    size = pageSize,
+    entryType = entryTypeFilter,
+  ) => {
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -595,15 +604,17 @@ export function JournalEntries() {
     };
     if (q.trim()) params["q"] = q.trim();
     if (status && status !== "all") params["status"] = status;
+    if (entryType && entryType !== "all") params["entry_type"] = entryType;
 
     api.get<any>("/finance/journal-entries/", params, { signal: controller.signal })
       .then((res) => {
         const count = res?.count ?? (Array.isArray(res) ? res.length : 0);
         setTotalCount(count);
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        const mapped: Journal[] = list.map((j: any) => ({
+        const mapped: LiveJournal[] = list.map((j: any) => ({
           id: j.entry_number || `JV-${j.id}`,
           backendId: j.id,
+          entryType: j.entry_type || "Journal",
           date: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           iso: j.date || j.entry_date || new Date().toISOString().slice(0, 10),
           ref: j.reference_number || "—",
@@ -640,7 +651,7 @@ export function JournalEntries() {
       })
       .catch(() => {});
 
-    loadJournalEntries(0, "", "all", 25);
+    loadJournalEntries(0, "", "all", 25, "all");
     return () => {
       if (abortRef.current) abortRef.current.abort();
     };
@@ -727,10 +738,17 @@ export function JournalEntries() {
         onDelete={async (j: any) => {
           const targetId = j.backendId || j.id;
           await api.post(`/finance/journal-entries/${targetId}/reverse/`, {});
-          loadJournalEntries(page, searchQuery, statusFilter, pageSize);
+          loadJournalEntries(page, searchQuery, statusFilter, pageSize, entryTypeFilter);
         }}
         searchPlaceholder="Search entry, reference or account"
-        filters={[{ label: "Status", get: (j) => j.status, options: ["Draft", "Posted", "Void"] }]}
+        filters={[
+          { label: "Status", get: (j) => j.status, options: ["Draft", "Posted", "Void"] },
+          {
+            label: "Entry type",
+            get: (j) => (j as LiveJournal).entryType || "Journal",
+            options: ["Purchase", "Sales", "Receipt", "Payment", "Credit Note", "Debit Note", "Journal", "Contra", "Opening"],
+          },
+        ]}
         createLabel="New journal entry"
         form={(j) => <JournalForm j={j} accountOptions={accountOptions} />}
         onSave={handleSave}
@@ -746,7 +764,7 @@ export function JournalEntries() {
         ]}
         detail={(j) => (
           <div className="space-y-4">
-            <DetailGrid items={[["Date", j.date], ["Reference", j.ref], ["Description", j.description], ["Status", <StatusBadge key="s" status={j.status} />], ["Notes", j.notes || "—"], ["Attachments", `${j.attachments} file(s)`]]} />
+            <DetailGrid items={[["Date", j.date], ["Entry type", (j as LiveJournal).entryType || "Journal"], ["Reference", j.ref], ["Description", j.description], ["Status", <StatusBadge key="s" status={j.status} />], ["Notes", j.notes || "—"], ["Attachments", `${j.attachments} file(s)`]]} />
             <JournalLines j={j} />
           </div>
         )}
@@ -757,23 +775,25 @@ export function JournalEntries() {
           loading,
           onPageChange: (newPage) => {
             setPage(newPage);
-            loadJournalEntries(newPage, searchQuery, statusFilter, pageSize);
+            loadJournalEntries(newPage, searchQuery, statusFilter, pageSize, entryTypeFilter);
           },
           onPageSizeChange: (newSize) => {
             setPageSize(newSize);
             setPage(0);
-            loadJournalEntries(0, searchQuery, statusFilter, newSize);
+            loadJournalEntries(0, searchQuery, statusFilter, newSize, entryTypeFilter);
           },
           onSearchChange: (newQ) => {
             setSearchQuery(newQ);
             setPage(0);
-            loadJournalEntries(0, newQ, statusFilter, pageSize);
+            loadJournalEntries(0, newQ, statusFilter, pageSize, entryTypeFilter);
           },
           onFilterChange: (newFv) => {
             const nextStatus = newFv["Status"] || "all";
+            const nextType = newFv["Entry type"] || "all";
             setStatusFilter(nextStatus);
+            setEntryTypeFilter(nextType);
             setPage(0);
-            loadJournalEntries(0, searchQuery, nextStatus, pageSize);
+            loadJournalEntries(0, searchQuery, nextStatus, pageSize, nextType);
           },
         }}
       />

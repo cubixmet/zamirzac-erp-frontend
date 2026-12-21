@@ -106,21 +106,27 @@ export async function hydrateOpsFromApi() {
     if (rawBills.length > 0) {
       const apiBills: Bill[] = rawBills.map((b: any) => ({
         id: b.code || `BILL-${b.id}`,
-        supplierBillNo: b.bill_number || "—",
+        supplierBillNo: b.supplier_bill_no || b.bill_number || "—",
         supplierId: String(b.supplier || "SUP-201"),
         supplier: b.supplier_name || "Supplier",
         gstin: b.supplier_gstin || "—",
-        date: b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "27 Sep 2026",
-        iso: b.bill_date || "2026-09-27",
+        date: b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "—",
+        iso: b.bill_date || "",
         due: b.due_date ? new Date(b.due_date).toLocaleDateString() : "—",
         po: b.purchase_order_code || "—",
         total: Number(b.total_amount) || 0,
         paid: Number(b.paid_amount) || 0,
         balance: Number(b.balance_amount) || 0,
-        stage: (b.status === "Paid" ? "Posted" : b.status === "Approved" ? "Confirmed" : "Draft") as Bill["stage"],
-        payment: (b.status === "Paid" ? "Paid" : Number(b.paid_amount) > 0 ? "Partial" : "Pending") as any,
-        source: "Manual",
-        lines: [],
+        stage: (b.stage || (b.status === "Paid" ? "Posted" : b.status === "Approved" ? "Confirmed" : "Draft")) as Bill["stage"],
+        payment: (b.payment_status || (b.status === "Paid" ? "Paid" : Number(b.paid_amount) > 0 ? "Partial" : "Pending")) as any,
+        source: (b.source || "Manual") as any,
+        lines: (b.lines || []).map((l: any) => ({
+          code: l.item_code || `ITM-${l.item}`,
+          qty: Number(l.quantity) || 0,
+          rate: Number(l.unit_price) || 0,
+          discount: Number(l.discount_percentage) || 0,
+          tax: Number(l.tax_rate) || 18,
+        })),
       }));
       set((s) => ({ ...s, bills: apiBills }));
     }

@@ -603,6 +603,8 @@ export function StartTravel() {
   // GPS Breadcrumb & 15-minute Periodic Ping state
   const [breadcrumbs, setBreadcrumbs] = useState<[number, number][]>([]);
   const [lastPing, setLastPing] = useState<string | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const [locationSource, setLocationSource] = useState<"detecting" | "gps" | "ip">("detecting");
 
   const e = allEmps.find((x) => x.id === emp || (x as any).pk === emp) || currentUserDriver;
   const [travelRates, setTravelRates] = useState(getTravelRates);
@@ -754,6 +756,9 @@ export function StartTravel() {
         async (pos) => {
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
+          const acc = Math.round(pos.coords.accuracy || 0);
+          setGpsAccuracy(acc || null);
+          setLocationSource(acc > 500 ? "ip" : "gps");
           const geoName = await reverseGeocode(lat, lng);
           const livePlace: Place = {
             name: geoName,
@@ -766,9 +771,13 @@ export function StartTravel() {
         },
         async () => {
           const ipPlace = await fetchIpLocation();
-          if (ipPlace) setFrom(ipPlace);
+          if (ipPlace) {
+            setGpsAccuracy(25000);
+            setLocationSource("ip");
+            setFrom(ipPlace);
+          }
         },
-        { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
       );
     }
   }, []);
@@ -813,6 +822,9 @@ export function StartTravel() {
       async (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+        const acc = Math.round(pos.coords.accuracy || 0);
+        setGpsAccuracy(acc || null);
+        setLocationSource(acc > 500 ? "ip" : "gps");
         const geoName = await reverseGeocode(lat, lng);
         setFrom({
           name: geoName,
@@ -822,13 +834,19 @@ export function StartTravel() {
           lng,
         });
         setBusy(false);
-        toast.success(`Start location set: ${geoName}`);
+        if (acc > 500) {
+          toast.warning(`Network/IP location (${geoName}, ±${(acc / 1000).toFixed(1)} km) — try Re-fetch live GPS or HTTPS phone.`);
+        } else {
+          toast.success(`Start location set: ${geoName} (±${acc}m)`);
+        }
       },
       async () => {
         const ipPlace = await fetchIpLocation();
         if (ipPlace) {
+          setGpsAccuracy(25000);
+          setLocationSource("ip");
           setFrom(ipPlace);
-          toast.info(`Network location set: ${ipPlace.name}`);
+          toast.warning(`ISP Network fallback: ${ipPlace.name}. Click Re-fetch live GPS with location enabled.`);
         }
         setBusy(false);
       },
@@ -1096,13 +1114,23 @@ export function StartTravel() {
             {step === 1 ? (
               <div className="space-y-3">
                 <div className="rounded-md border border-border bg-card p-3 shadow-xs space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                       <MapPin className="size-3.5 text-primary" /> Current Start Location
                     </span>
-                    <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded">
-                      GPS Ready
-                    </span>
+                    {locationSource === "gps" ? (
+                      <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                        GPS Ready{gpsAccuracy ? ` (±${gpsAccuracy}m)` : ""}
+                      </span>
+                    ) : locationSource === "ip" ? (
+                      <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded">
+                        Wi-Fi / IP{gpsAccuracy ? ` (±${(gpsAccuracy / 1000).toFixed(0)} km)` : ""}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                        Detecting...
+                      </span>
+                    )}
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-foreground">{from.name}</p>
@@ -1110,6 +1138,11 @@ export function StartTravel() {
                       Coordinates: {from.lat.toFixed(5)}, {from.lng.toFixed(5)}
                     </p>
                   </div>
+                  {locationSource === "ip" ? (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 rounded px-2 py-1">
+                      Low accuracy network location. Click &quot;Re-fetch live GPS&quot; (or allow Location / open via HTTPS on phone).
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="flex gap-2 pt-1">

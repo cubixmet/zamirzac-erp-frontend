@@ -4,7 +4,7 @@ import { ArrowDown, ArrowDownRight, ArrowUpRight, CheckCircle2, Factory, Layers,
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
-import { KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
+import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
 import { Field } from "@/components/sales/shared";
@@ -517,9 +517,14 @@ export function BillOfMaterials() {
                     {b.id} · {b.version} · {b.lines.length} components · updated {b.updated}
                   </p>
                 </div>
-                <span className="text-sm tabular">
-                  Cost ₹{bomCost(b, activeItems).toFixed(2)}/{fg.unit}
-                </span>
+                <div className="text-right">
+                  <span className="text-sm font-medium tabular">
+                    Cost ₹{bomCost(b, activeItems).toFixed(2)}/{fg.unit}
+                  </span>
+                  <p className="text-[11px] text-muted-foreground">
+                    Mat ₹{(bomCost(b, activeItems) - (b.labour || 0)).toFixed(2)} + Labour ₹{(b.labour || 0).toFixed(2)}/{fg.unit}
+                  </p>
+                </div>
                 <StatusBadge status={b.status} />
               </button>
               {isOpen ? (
@@ -622,8 +627,11 @@ function BomEditor({ bom, materials, finished, onClose, onSave }: { bom: LiveBom
           </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Labour / overhead per batch (₹)">
+          <Field label="Labour / overhead per output unit (₹)">
             <Input type="number" min={0} step="any" value={b.labour} onChange={(e) => setB({ ...b, labour: Math.max(0, Number(e.target.value)) })} />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Added per 1 {finished.find((f) => f.code === b.product)?.unit || "unit"} produced (not split by output qty).
+            </p>
           </Field>
           <Field label="Notes">
             <Input value={b.notes || ""} onChange={(e) => setB({ ...b, notes: e.target.value })} placeholder="Recipe notes" />
@@ -1506,8 +1514,16 @@ export function ProductionHistory() {
       <SectionHeader
         title="Production history"
         description="Completed and cancelled production with yield and wastage."
-        actions={<ExportButtons exportEndpoint="/manufacturing/orders/export/" filenamePrefix="production_history" moduleName="Manufacturing" />}
+        actions={<ExportButtons exportEndpoint="/manufacturing/orders/export/?status__in=Completed,Cancelled" filenamePrefix="production_history" moduleName="Manufacturing" />}
       />
+      {rows.length === 0 ? (
+        <Panel>
+          <EmptyState
+            title="No completed or cancelled orders yet"
+            description="Orders move to History once marked Completed or Cancelled in Manufacturing → Production Orders."
+          />
+        </Panel>
+      ) : null}
       <DataTable
         rows={rows}
         getId={(p) => p.id}

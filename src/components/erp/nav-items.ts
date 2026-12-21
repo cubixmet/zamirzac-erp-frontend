@@ -16,6 +16,7 @@ import {
   Settings,
   CalendarCheck,
   Car,
+  Receipt,
   Bell,
   ShieldCheck,
   SlidersHorizontal,
@@ -62,6 +63,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Employees", to: "/employees", icon: IdCard },
       { label: "Attendance", to: "/attendance", icon: CalendarCheck },
+      { label: "Expense Claims", to: "/expenses", icon: Receipt },
       { label: "Travel", to: "/travel", icon: Car },
     ],
   },

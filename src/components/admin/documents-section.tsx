@@ -112,28 +112,21 @@ function downloadDoc(doc: DocRow) {
   toast.error(`No uploaded binary file stored for ${doc.name}`);
 }
 
-function PreviewDialog({ doc, onClose }: { doc: Doc | null; onClose: () => void }) {
+function PreviewDialog({ doc, onClose }: { doc: DocRow | null; onClose: () => void }) {
+  const mediaUrl = doc?.fileUrl ? resolveMediaUrl(doc.fileUrl) || doc.fileUrl : null;
   return (
     <Dialog open={!!doc} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-2xl">
         {doc ? (
           <>
             <DialogHeader><DialogTitle className="truncate pr-6">{doc.name}</DialogTitle><DialogDescription>{doc.category} · {doc.record} · {doc.size} · uploaded {doc.date} by {doc.by}</DialogDescription></DialogHeader>
-            <div className="flex h-80 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40">
-              {doc.type === "Image" ? (
-                <div className="w-64 rounded-lg border border-border bg-card p-4 shadow-[var(--shadow-card)]">
-                  <div className="h-8 rounded bg-primary" />
-                  <div className="mt-3 flex gap-3"><div className="size-16 rounded bg-muted" /><div className="flex-1 space-y-2"><div className="h-2.5 w-3/4 rounded bg-muted-foreground/30" /><div className="h-2 w-1/2 rounded bg-muted-foreground/20" /><div className="h-2 w-2/3 rounded bg-muted-foreground/20" /></div></div>
-                  <p className="mt-3 text-center text-[10px] text-muted-foreground">Image preview</p>
-                </div>
-              ) : doc.type === "PDF" ? (
-                <div className="h-72 w-56 space-y-2 rounded border border-border bg-card p-5 shadow-[var(--shadow-card)]">
-                  <div className="h-3 w-1/2 rounded bg-primary/70" />
-                  {Array.from({ length: 12 }, (_, i) => <div key={i} className="h-1.5 rounded bg-muted-foreground/20" style={{ width: `${60 + ((i * 17) % 40)}%` }} />)}
-                  <p className="pt-3 text-center text-[10px] text-muted-foreground">PDF page 1 of 2 · preview</p>
-                </div>
+            <div className="flex min-h-80 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40">
+              {mediaUrl && doc.type === "Image" ? (
+                <img src={mediaUrl} alt={doc.name} className="max-h-[65vh] max-w-full rounded object-contain p-2" />
+              ) : mediaUrl && doc.type === "PDF" ? (
+                <iframe src={mediaUrl} title={doc.name} className="h-[65vh] w-full border-0" />
               ) : (
-                <div className="text-center"><FileArchive className="mx-auto size-10 text-muted-foreground" /><p className="mt-2 text-sm font-medium">Preview not available for {doc.type} files</p><p className="text-xs text-muted-foreground">Download the file to open it.</p></div>
+                <div className="p-6 text-center"><FileArchive className="mx-auto size-10 text-muted-foreground" /><p className="mt-2 text-sm font-medium">{mediaUrl ? `Preview not available for ${doc.type} files` : "No uploaded binary file stored"}</p><p className="text-xs text-muted-foreground">Download the file to open it.</p></div>
               )}
             </div>
             <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={() => downloadDoc(doc)}><Download className="size-4" /> Download</Button></DialogFooter>

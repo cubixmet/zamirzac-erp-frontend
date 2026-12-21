@@ -240,10 +240,13 @@ export function MarkAttendance() {
               branchId: Number(o.id) || undefined,
             });
           } else {
+            const acc = Math.round(pos.coords.accuracy || 0);
             setCheck({
               state: "failed",
               office: o.name,
-              place: `Outside ${o.name} geofence`,
+              place: acc > 500
+                ? `Low-accuracy Desktop / Wi-Fi IP (±${(acc / 1000).toFixed(1)} km)`
+                : `Outside ${o.name} geofence`,
               distance: `${dist} m away from ${o.name} (allowed ${o.radius} m)`,
               coords: `${userLat.toFixed(4)}° N, ${userLng.toFixed(4)}° E`,
               lat: userLat,

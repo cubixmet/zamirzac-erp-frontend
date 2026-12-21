@@ -112,7 +112,7 @@ export const distanceBetween = (a: Place, b: Place) => Math.round(Math.hypot(a.x
 
 // ---------- Payroll ----------
 export const PT = 208; // Kerala professional tax (monthly equivalent, half-yearly slab ₹1,250)
-export type Slip = { id: string; emp: string; month: string; iso: string; days: number; lop: number; basic: number; roleAllowance?: number; hra: number; conveyance: number; special: number; overtime: number; ta: number; adjust: number; pf: number; esi: number; pt: number; tds: number; advance: number; lateMinutes?: number; lateDeduction?: number; sandwichLopDays?: number; gross: number; deductions: number; net: number };
+export type Slip = { id: string; emp: string; month: string; iso: string; days: number; lop: number; basic: number; roleAllowance?: number; hra: number; conveyance: number; special: number; overtime: number; ta: number; reimbursement?: number; adjust: number; pf: number; esi: number; pt: number; tds: number; advance: number; lateMinutes?: number; lateDeduction?: number; sandwichLopDays?: number; gross: number; deductions: number; net: number };
 export const months = ["Apr 2026", "May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026"];
 export type Run = { id: string; month: string; status: "Draft" | "Review" | "Approved" | "Processed"; employees: number; gross: number; deductions: number; net: number; processed: string; by: string };
 export const payrollRuns: Run[] = [];
