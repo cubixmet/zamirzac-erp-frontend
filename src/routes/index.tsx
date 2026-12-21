@@ -159,30 +159,42 @@ function Dashboard() {
         title="Business overview"
         description={`${company.name}, ${company.city} · Live operations · ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`}
         actions={
-          canViewFinance ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void downloadTabularExport({
-                    module: "Reports",
-                    format: "pdf",
-                    title: "Business Overview Summary",
-                    subtitle: `${company.name} · ${periodLabel[period]}`,
-                    headers: ["Metric", "Amount", "Context"],
-                    rows: kpis.map((item) => [item.label, inr(item.value), item.hint || "Live ERP"]),
-                    filename: `business_overview_${new Date().toISOString().slice(0, 10)}`,
-                  })
-                }
+          <div className="flex flex-wrap items-center gap-2">
+            {(canViewInventory || canViewFinance) && (liveData?.low_stock ?? []).length > 0 && (
+              <Link
+                to="/inventory/$section"
+                params={{ section: "low-stock" }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-destructive bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground shadow-sm transition-opacity hover:opacity-90"
               >
-                <Download className="size-4" /> Download PDF
-              </Button>
-              <Button size="sm" asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}><Plus className="size-4" /> New invoice</Link></Button>
-            </>
-          ) : (
-            <Button size="sm" asChild><Link to="/attendance/$section" params={{ section: "mark" }}><CalendarCheck className="size-4" /> Mark attendance</Link></Button>
-          )
+                <TriangleAlert className="size-3.5" />
+                Low Stock Alert ({(liveData?.low_stock ?? []).length})
+              </Link>
+            )}
+            {canViewFinance ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void downloadTabularExport({
+                      module: "Reports",
+                      format: "pdf",
+                      title: "Business Overview Summary",
+                      subtitle: `${company.name} · ${periodLabel[period]}`,
+                      headers: ["Metric", "Amount", "Context"],
+                      rows: kpis.map((item) => [item.label, inr(item.value), item.hint || "Live ERP"]),
+                      filename: `business_overview_${new Date().toISOString().slice(0, 10)}`,
+                    })
+                  }
+                >
+                  <Download className="size-4" /> Download PDF
+                </Button>
+                <Button size="sm" asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}><Plus className="size-4" /> New invoice</Link></Button>
+              </>
+            ) : (
+              <Button size="sm" asChild><Link to="/attendance/$section" params={{ section: "mark" }}><CalendarCheck className="size-4" /> Mark attendance</Link></Button>
+            )}
+          </div>
         }
       />
 
@@ -313,13 +325,32 @@ function Dashboard() {
           </Panel>
         )}
         {(canViewInventory || canViewFinance) && (
-          <Panel title="Low-stock alerts" actions={<span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning-foreground"><TriangleAlert className="size-4 text-warning" /> {(liveData?.low_stock ?? []).length} items</span>}>
+          <Panel
+            title="Low-stock alerts"
+            className={(liveData?.low_stock ?? []).length > 0 ? "border-destructive/50 bg-destructive/[0.03]" : ""}
+            actions={
+              <Link
+                to="/inventory/$section"
+                params={{ section: "low-stock" }}
+                className={
+                  (liveData?.low_stock ?? []).length > 0
+                    ? "inline-flex items-center gap-1.5 rounded-full bg-destructive px-2.5 py-0.5 text-xs font-semibold text-destructive-foreground"
+                    : "inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+                }
+              >
+                <TriangleAlert className="size-3.5" /> {(liveData?.low_stock ?? []).length} items
+              </Link>
+            }
+          >
             {(liveData?.low_stock ?? []).length > 0 ? (
               <ul className="space-y-3.5">
                 {(liveData?.low_stock ?? []).map((s) => (
                   <li key={s.sku}>
-                    <div className="flex items-center justify-between text-sm"><span className="font-medium">{s.item}</span><span className="tabular text-muted-foreground">{s.qty} / {s.reorder}</span></div>
-                    <Progress value={s.reorder > 0 ? (s.qty / s.reorder) * 100 : 0} className="mt-1.5 h-1.5" />
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-medium text-destructive">{s.item}</span>
+                      <span className="tabular font-semibold text-destructive">{s.qty} / {s.reorder}</span>
+                    </div>
+                    <Progress value={s.reorder > 0 ? (s.qty / s.reorder) * 100 : 0} className="mt-1.5 h-1.5 [&>div]:bg-destructive" />
                     <p className="mt-1 text-xs text-muted-foreground">{s.sku} · {s.warehouse}</p>
                   </li>
                 ))}

@@ -1051,7 +1051,7 @@ export function Receipts() {
   const fetchReceipts = () => {
     Promise.allSettled([
       fetchAll("/sales/payments/"),
-      fetchAll("/sales/customers/"),
+      fetchAll("/parties/customers/"),
       fetchAll("/finance/bank-accounts/"),
       fetchAll("/finance/cash-accounts/"),
     ]).then(([payRes, custRes, bankRes, cashRes]) => {

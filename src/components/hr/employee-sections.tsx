@@ -95,13 +95,14 @@ const mapBackendEmployee = (e: any): Employee => {
     bank: e.bank_name || "State Bank of India",
     account: e.account_number_masked || "—",
     basic,
+    roleAllowance: Number(e.role_allowance ?? 0),
     hra,
     conveyance,
     special,
     gross,
     manager: e.manager_name || "General Manager",
     type: (e.employment_type === "Contract" ? "Contract" : "Full-time") as Employee["type"],
-    vehicle: (e.vehicle_type === "Car" ? "Car" : e.vehicle_type === "Two-wheeler" ? "Two-wheeler" : "None") as Employee["vehicle"],
+    vehicle: (e.vehicle_type === "Company Vehicle" ? "Company Vehicle" : e.vehicle_type === "None" ? "None" : "Own Vehicle") as Employee["vehicle"],
   };
 };
 
@@ -149,6 +150,8 @@ export function useLiveHrData() {
           dept: dg.department_name || "General",
           grade: dg.grade || "E1",
           band: [Number(dg.min_salary ?? 20000), Number(dg.max_salary ?? 40000)],
+          defaultBaseSalary: Number(dg.default_base_salary ?? 0),
+          defaultRoleAllowance: Number(dg.default_role_allowance ?? 0),
         })));
       }
       if (attRes.status === "fulfilled") {
@@ -810,9 +813,15 @@ export function Designations() {
             sort: (d) => d.band[0],
             render: (d) => `${inr(d.band[0])} – ${inr(d.band[1])}`,
           },
+          {
+            key: "split",
+            header: "Default Role Split (Basic + Allow.)",
+            align: "right",
+            render: (d: any) => (d.defaultBaseSalary || d.defaultRoleAllowance) ? `${inr(d.defaultBaseSalary || 0)} + ${inr(d.defaultRoleAllowance || 0)}` : "—",
+          },
           { key: "n", header: "Employees", align: "right", render: (d) => d.count },
         ]}
-        form={(d) => (
+        form={(d: any) => (
           <FormGrid
             fields={[
               { label: "Title", value: d?.title, wide: true, required: true },
@@ -824,10 +833,12 @@ export function Designations() {
               { label: "Grade", value: d?.grade ?? "E1", options: ["E1", "E2", "E3", "M1", "M2", "M3", "S1", "W1"] },
               { label: "Band minimum (₹)", value: d?.band?.[0] ?? 20000, type: "number" },
               { label: "Band maximum (₹)", value: d?.band?.[1] ?? 50000, type: "number" },
+              { label: "Default base salary (₹)", value: d?.defaultBaseSalary ?? 10000, type: "number", required: false },
+              { label: "Default role allowance (₹)", value: d?.defaultRoleAllowance ?? 0, type: "number", required: false },
             ]}
           />
         )}
-        onSave={async (data, item) => {
+        onSave={async (data, item: any) => {
           if (!item) {
             try {
               const res: any = await api.post("/hr/designations/", {
@@ -836,6 +847,8 @@ export function Designations() {
                 grade: data["Grade"] || "E1",
                 min_salary: Number(data["Band minimum (₹)"]) || 20000,
                 max_salary: Number(data["Band maximum (₹)"]) || 50000,
+                default_base_salary: Number(data["Default base salary (₹)"]) || 0,
+                default_role_allowance: Number(data["Default role allowance (₹)"]) || 0,
               });
               setDesigList((prev) => [
                 ...prev,
@@ -859,6 +872,8 @@ export function Designations() {
                 grade: data["Grade"] ?? item.grade,
                 min_salary: data["Band minimum (₹)"] ? Number(data["Band minimum (₹)"]) : item.band[0],
                 max_salary: data["Band maximum (₹)"] ? Number(data["Band maximum (₹)"]) : item.band[1],
+                default_base_salary: data["Default base salary (₹)"] !== undefined ? Number(data["Default base salary (₹)"]) : (item.defaultBaseSalary ?? 0),
+                default_role_allowance: data["Default role allowance (₹)"] !== undefined ? Number(data["Default role allowance (₹)"]) : (item.defaultRoleAllowance ?? 0),
               });
               setDesigList((prev) =>
                 prev.map((d) =>
@@ -995,7 +1010,7 @@ export function EmployeeDetail({ id }: { id: string }) {
     manager: "",
     joined: "",
     type: "Full-time" as "Full-time" | "Contract",
-    vehicle: "None" as "Two-wheeler" | "Car" | "None",
+    vehicle: "None" as "Own Vehicle" | "Company Vehicle" | "None",
     status: "Active" as "Active" | "On Leave" | "Probation" | "Resigned",
   });
 
@@ -1876,8 +1891,8 @@ export function EmployeeDetail({ id }: { id: string }) {
                 <Select value={overviewForm.vehicle} onValueChange={(val: any) => setOverviewForm({ ...overviewForm, vehicle: val })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Two-wheeler">Two-wheeler</SelectItem>
-                    <SelectItem value="Car">Car</SelectItem>
+                    <SelectItem value="Own Vehicle">Own Vehicle</SelectItem>
+                    <SelectItem value="Company Vehicle">Company Vehicle</SelectItem>
                     <SelectItem value="None">None</SelectItem>
                   </SelectContent>
                 </Select>

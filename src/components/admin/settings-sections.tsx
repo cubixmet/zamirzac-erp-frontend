@@ -211,8 +211,15 @@ export function BusinessSettings() {
     return_filing: "Monthly (GSTR-1 & 3B)",
     einvoicing: "Enabled",
     eway_bill: "Above ₹50,000",
-    invoice_template: "Classic — navy header",
+    invoice_template: "Zamirzac Blue — Reference Layout",
+    billing_address: company.location,
+    shipping_address: company.location,
     bank_details: "Federal Bank · A/c XXXX4821 · FDRL0001021",
+    upi_id: "",
+    authorized_signatory_label: "Authorized Signatory",
+    transport_field_5_label: "Dispatch Note",
+    default_paper_size: "A4",
+    show_previous_balance_default: true,
     footer_note: "Thank you for choosing us. Goods once printed cannot be returned except for printing defects.",
     financial_year: "FY 2026-27 (Apr–Mar)",
     books_begin_from: "2026-04-01",
@@ -318,11 +325,28 @@ export function BusinessSettings() {
         </Grid>
       </Panel>
       <Grid>
-        <Panel title="Invoice settings">
-          <div className="grid gap-4">
-            <S label="Invoice template" value={extraSettings.invoice_template} options={["Classic — navy header", "Compact", "School order format"]} onChange={(v) => setExtraSettings({ ...extraSettings, invoice_template: v })} />
+        <Panel title="Invoice & PDF template settings">
+          <div className="grid gap-3">
+            <S label="Invoice template" value={extraSettings.invoice_template} options={["Zamirzac Blue — Reference Layout", "Compact", "School order format"]} onChange={(v) => setExtraSettings({ ...extraSettings, invoice_template: v })} />
+            <T label="Billing address on bill" value={extraSettings.billing_address} onChange={(v) => setExtraSettings({ ...extraSettings, billing_address: v })} />
+            <T label="Shipping address on bill" value={extraSettings.shipping_address} onChange={(v) => setExtraSettings({ ...extraSettings, shipping_address: v })} />
             <T label="Bank details on invoice" value={extraSettings.bank_details} onChange={(v) => setExtraSettings({ ...extraSettings, bank_details: v })} />
-            <Field label="Footer note">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <T label="UPI ID (generates QR code)" value={extraSettings.upi_id} onChange={(v) => setExtraSettings({ ...extraSettings, upi_id: v })} />
+              <T label="Signatory label" value={extraSettings.authorized_signatory_label} onChange={(v) => setExtraSettings({ ...extraSettings, authorized_signatory_label: v })} />
+              <T label="Custom transport field label" value={extraSettings.transport_field_5_label} onChange={(v) => setExtraSettings({ ...extraSettings, transport_field_5_label: v })} />
+              <S label="Default paper size" value={extraSettings.default_paper_size} options={["A4", "A5"]} onChange={(v) => setExtraSettings({ ...extraSettings, default_paper_size: v })} />
+            </div>
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
+              <span>Show customer previous balance on new bills by default</span>
+              <input
+                type="checkbox"
+                checked={Boolean(extraSettings.show_previous_balance_default)}
+                onChange={(e) => setExtraSettings({ ...extraSettings, show_previous_balance_default: e.target.checked })}
+                className="size-4 accent-primary"
+              />
+            </label>
+            <Field label="Terms & footer note">
               <Textarea rows={2} value={extraSettings.footer_note} onChange={(e) => setExtraSettings({ ...extraSettings, footer_note: e.target.value })} />
             </Field>
           </div>

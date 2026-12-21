@@ -405,6 +405,24 @@ function RoleEditorBody({ role, onClose, onSave }: { role: Role; onClose: () => 
   );
 }
 
+const ACTION_HEADER_STYLE: Record<string, string> = {
+  View: "bg-sky-50 text-sky-900 border-b-2 border-sky-500 dark:bg-sky-950/60 dark:text-sky-200",
+  Create: "bg-emerald-50 text-emerald-900 border-b-2 border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-200",
+  Edit: "bg-amber-50 text-amber-900 border-b-2 border-amber-500 dark:bg-amber-950/60 dark:text-amber-200",
+  Delete: "bg-rose-50 text-rose-900 border-b-2 border-rose-500 dark:bg-rose-950/60 dark:text-rose-200",
+  Approve: "bg-violet-50 text-violet-900 border-b-2 border-violet-500 dark:bg-violet-950/60 dark:text-violet-200",
+  Export: "bg-indigo-50 text-indigo-900 border-b-2 border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-200",
+};
+
+const ACTION_CELL_TINT: Record<string, string> = {
+  View: "bg-sky-50/35 dark:bg-sky-950/15",
+  Create: "bg-emerald-50/35 dark:bg-emerald-950/15",
+  Edit: "bg-amber-50/35 dark:bg-amber-950/15",
+  Delete: "bg-rose-50/35 dark:bg-rose-950/15",
+  Approve: "bg-violet-50/35 dark:bg-violet-950/15",
+  Export: "bg-indigo-50/35 dark:bg-indigo-950/15",
+};
+
 export function PermissionMatrix({ matrix, onChange, readOnly }: { matrix: Matrix; onChange: (m: Matrix) => void; readOnly?: boolean }) {
   const safeMatrix = useMemo(() => normalizeMatrix(matrix), [matrix]);
 
@@ -431,59 +449,61 @@ export function PermissionMatrix({ matrix, onChange, readOnly }: { matrix: Matri
   };
 
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="min-w-40">Module</TableHead>
-            {permActions.map((a) => (
-              <TableHead key={a} className="text-center">
-                <span className="block">{a}</span>
-                {!readOnly ? (
-                  <button
-                    type="button"
-                    className="text-[10px] font-normal text-accent hover:underline"
-                    onClick={() => setCol(a, !permModules.every((m) => safeMatrix[m]?.[a]))}
-                  >
-                    all
-                  </button>
-                ) : null}
-              </TableHead>
-            ))}
-            <TableHead className="text-center">Full</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {permModules.map((mod) => {
-            const row = safeMatrix[mod] || blank()[mod];
-            const full = permActions.every((a) => row[a]);
-            return (
-              <TableRow key={mod} className={cn(!row.View && "text-muted-foreground")}>
-                <TableCell className="font-medium">{mod}</TableCell>
-                {permActions.map((a) => (
-                  <TableCell key={a} className="text-center">
-                    <Checkbox
-                      aria-label={`${mod} ${a}`}
-                      checked={Boolean(row[a])}
+    <div className="rounded-md border border-border overflow-hidden">
+      <div className="max-h-[58vh] overflow-auto">
+        <table className="w-full caption-bottom text-sm border-collapse">
+          <thead className="sticky top-0 z-20 bg-card shadow-xs">
+            <tr className="border-b border-border">
+              <th className="sticky left-0 z-30 min-w-44 bg-card px-3 py-2.5 text-left text-xs font-semibold text-foreground border-b-2 border-border">Module</th>
+              {permActions.map((a) => (
+                <th key={a} className={cn("px-3 py-2 text-center text-xs font-semibold", ACTION_HEADER_STYLE[a] || "bg-muted")}>
+                  <span className="block">{a}</span>
+                  {!readOnly ? (
+                    <button
+                      type="button"
+                      className="mt-0.5 text-[10px] font-medium underline opacity-80 hover:opacity-100"
+                      onClick={() => setCol(a, !permModules.every((m) => safeMatrix[m]?.[a]))}
+                    >
+                      all
+                    </button>
+                  ) : null}
+                </th>
+              ))}
+              <th className="bg-muted/80 px-3 py-2.5 text-center text-xs font-semibold text-foreground border-b-2 border-border">Full</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {permModules.map((mod) => {
+              const row = safeMatrix[mod] || blank()[mod];
+              const full = permActions.every((a) => row[a]);
+              return (
+                <tr key={mod} className={cn("hover:bg-muted/30", !row.View && "text-muted-foreground")}>
+                  <td className="sticky left-0 z-10 bg-card px-3 py-2.5 font-medium border-r border-border">{mod}</td>
+                  {permActions.map((a) => (
+                    <td key={a} className={cn("px-3 py-2 text-center", ACTION_CELL_TINT[a] || "")}>
+                      <Checkbox
+                        aria-label={`${mod} ${a}`}
+                        checked={Boolean(row[a])}
+                        disabled={readOnly}
+                        onCheckedChange={(v) => set(mod, a, !!v)}
+                      />
+                    </td>
+                  ))}
+                  <td className="px-3 py-2 text-center">
+                    <Switch
+                      aria-label={`${mod} full access`}
+                      checked={full}
                       disabled={readOnly}
-                      onCheckedChange={(v) => set(mod, a, !!v)}
+                      onCheckedChange={(v) => setRow(mod, v)}
                     />
-                  </TableCell>
-                ))}
-                <TableCell className="text-center">
-                  <Switch
-                    aria-label={`${mod} full access`}
-                    checked={full}
-                    disabled={readOnly}
-                    onCheckedChange={(v) => setRow(mod, v)}
-                  />
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-      <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
         Any action automatically includes View. Removing View removes all actions for that module.
       </p>
     </div>

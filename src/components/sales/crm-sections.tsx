@@ -628,12 +628,14 @@ export function FollowUps() {
     api.get<any>("/sales/follow-ups/")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        const mapped: FollowUp[] = list.map((f: any) => ({
+        const mapped: (FollowUp & { scheduledTime?: string; quotationCode?: string })[] = list.map((f: any) => ({
           id: f.code || f.id,
           customer: f.customer,
           contact: f.contact || "—",
-          date: f.date || f.scheduled_date,
+          date: f.scheduled_time ? `${f.date || f.scheduled_date} · ${String(f.scheduled_time).slice(0, 5)}` : (f.date || f.scheduled_date),
           iso: f.iso || f.scheduled_date,
+          scheduledTime: f.scheduled_time ? String(f.scheduled_time).slice(0, 5) : "",
+          quotationCode: f.quotation_code || "",
           type: (f.type || f.follow_up_type || "Call") as FollowUp["type"],
           assigned: f.assigned || "Sales Team",
           notes: f.notes || "",
@@ -669,12 +671,13 @@ export function FollowUps() {
       toast.error("Customer or lead name is required");
       return false;
     }
-    const payload = {
+    const payload: Record<string, any> = {
       customer: cust,
       contact: String(data["Contact person"] || "").trim(),
       scheduled_date: data["Date"] || new Date().toISOString().split("T")[0],
+      scheduled_time: data["Time (optional)"] ? `${data["Time (optional)"]}:00` : null,
       follow_up_type: data["Type"] || "Call",
-      assigned: data["Assigned to"] || staff[0],
+      assigned: data["Assigned to"] || staff[0] || "Sales Team",
       notes: String(data["Notes"] || "").trim(),
       status: data["Status"] || "Scheduled",
     };
@@ -728,8 +731,17 @@ export function FollowUps() {
         filters={[{ label: "Types", get: (f) => f.type }, { label: "Assignees", get: (f) => f.assigned }, { label: "Status", get: (f) => f.status }]} createLabel="Schedule follow-up"
         onSave={handleSaveFollowUp}
         onDelete={handleDeleteFollowUp}
-        form={(f) => <FormGrid fields={[{ label: "Customer / lead", value: f?.customer, wide: true }, { label: "Contact person", value: f?.contact }, { label: "Date", value: f?.iso ?? new Date().toISOString().split("T")[0], type: "date" }, { label: "Type", value: f?.type, options: ["Call", "Visit", "WhatsApp", "Email", "Meeting"] }, { label: "Assigned to", value: f?.assigned, options: staff }, { label: "Notes", value: f?.notes, wide: true }, { label: "Status", value: f?.status, options: ["Scheduled", "Completed", "Cancelled"] }]} />}
-        detail={(f) => <DetailGrid items={[["Customer", f.customer], ["Contact", f.contact], ["Date", f.date], ["Type", f.type], ["Assigned", f.assigned], ["Status", f.status], ["Notes", f.notes]]} />}
+        form={(f: any) => <FormGrid fields={[
+          { label: "Customer / lead", value: f?.customer, wide: true },
+          { label: "Contact person", value: f?.contact },
+          { label: "Date", value: f?.iso ?? new Date().toISOString().split("T")[0], type: "date" },
+          { label: "Time (optional)", value: f?.scheduledTime ?? "", type: "time", required: false },
+          { label: "Type", value: f?.type ?? "Meeting", options: ["Call", "Visit", "WhatsApp", "Email", "Meeting"] },
+          { label: "Assigned to", value: f?.assigned, options: staff.length ? staff : ["Sales Team"] },
+          { label: "Notes", value: f?.notes, wide: true },
+          { label: "Status", value: f?.status ?? "Scheduled", options: ["Scheduled", "Completed", "Cancelled"] },
+        ]} />}
+        detail={(f: any) => <DetailGrid items={[["Customer", f.customer], ["Contact", f.contact], ["Date & Time", f.date], ...(f.quotationCode ? [["Quotation", f.quotationCode] as [string, string]] : []), ["Type", f.type], ["Assigned", f.assigned], ["Status", f.status], ["Notes", f.notes]]} />}
         columns={[
           { key: "date", header: "Date", sort: (f) => f.iso, render: (f) => <span className={f.status === "Overdue" ? "font-medium text-destructive" : "text-muted-foreground"}>{f.date}</span> },
           { key: "cust", header: "Customer / lead", sort: (f) => f.customer, render: (f) => <span className="block max-w-52 truncate font-medium">{f.customer}</span> },

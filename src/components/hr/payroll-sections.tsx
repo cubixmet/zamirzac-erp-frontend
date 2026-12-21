@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { escapeHtml, inr } from "@/lib/format";
 import { months, type Run, type Slip } from "@/data/hr";
 import { api } from "@/lib/api";
-import { downloadAuthedFile, downloadTabularExport } from "@/lib/download";
+import { downloadAuthedFile, downloadTabularExport, type PaperSize } from "@/lib/download";
 import { useLiveEmployees } from "./attendance-sections";
 import { M, Person, axis, k, sum, tip } from "./common";
 import { companyConfig as company } from "@/config/company";
@@ -69,6 +69,7 @@ function mapBackendSlip(s: any): LiveSlip {
     days: Number(s.working_days ?? 30),
     lop: Number(s.lop_days ?? 0),
     basic: Number(s.basic) || 0,
+    roleAllowance: Number(s.role_allowance) || 0,
     hra: Number(s.hra) || 0,
     conveyance: Number(s.conveyance) || 0,
     special: Number(s.special) || 0,
@@ -81,6 +82,9 @@ function mapBackendSlip(s: any): LiveSlip {
     pt: Number(s.pt) || 0,
     tds: Number(s.tds) || 0,
     advance: Number(s.advance) || 0,
+    lateMinutes: Number(s.late_minutes) || 0,
+    lateDeduction: Number(s.late_deduction) || 0,
+    sandwichLopDays: Number(s.sandwich_lop_days) || 0,
     deductions: Number(s.deductions) || 0,
     net: Number(s.net) || 0,
     iso: monthToIsoEnd(s.month),
@@ -228,19 +232,20 @@ export function SalaryStructure() {
     <>
       <SectionHeader
         title="Salary structure"
-        description="Monthly earnings components per employee. Statutory: PF 12% of basic (capped ₹15,000), ESI 0.75% up to ₹21,000 gross, Kerala professional tax."
+        description="Basic salary + Role-based allowance split, statutory deductions, and auto-split on update."
         actions={<ExportButtons exportEndpoint="/hr/employees/export/" filenamePrefix="salary_structure" moduleName="Payroll" />}
       />
       <DataTable
         rows={employees}
         getId={(e) => e.id}
         entity="salary structure"
-        search={(e) => `${e.name} ${e.id}`}
+        search={(e) => `${e.name} ${e.id} ${e.designation}`}
         filters={[{ label: "Departments", get: (e) => e.dept }]}
         removeLabel={null}
         columns={[
           { key: "e", header: "Employee", sort: (e) => e.name, render: (e) => <Person e={e} sub={e.designation} /> },
           { key: "b", header: "Basic", align: "right", sort: (e) => e.basic, render: (e) => inr(e.basic) },
+          { key: "ra", header: "Role Allowance", align: "right", sort: (e) => e.roleAllowance || 0, render: (e) => (e.roleAllowance ? inr(e.roleAllowance) : <M>—</M>) },
           { key: "h", header: "HRA", align: "right", render: (e) => inr(e.hra) },
           { key: "c", header: "Conveyance", align: "right", render: (e) => inr(e.conveyance) },
           { key: "s", header: "Special", align: "right", render: (e) => inr(e.special) },
@@ -252,18 +257,24 @@ export function SalaryStructure() {
             toast.error("Employee database ID not available.");
             return false;
           }
+          const autoSplit = String(data["Auto-split by Role"] ?? "No") === "Yes";
           const basic = Math.max(0, Number(data["Basic (₹)"] ?? item.basic) || 0);
+          const roleAllowance = Math.max(0, Number(data["Role allowance (₹)"] ?? (item.roleAllowance || 0)) || 0);
           const hra = Math.max(0, Number(data["HRA (₹)"] ?? item.hra) || 0);
           const conveyance = Math.max(0, Number(data["Conveyance (₹)"] ?? item.conveyance) || 0);
           const special = Math.max(0, Number(data["Special allowance (₹)"] ?? item.special) || 0);
           const pfApplicable = String(data["PF applicable"] ?? "Yes") === "Yes";
           const esiApplicable = String(data["ESI applicable"] ?? "Yes") === "Yes";
           const reason = String(data["Revision reason"] || "").trim();
+          const grossTotal = Number(data["Total gross for auto-split (₹)"] || 0);
           await api.patch(`/hr/employees/${item.pk}/salary-structure/`, {
             basic_salary: basic,
+            role_allowance: roleAllowance,
             hra,
             conveyance,
             special_allowance: special,
+            auto_split: autoSplit,
+            ...(autoSplit && grossTotal > 0 ? { gross_salary: grossTotal } : {}),
             pf_applicable: pfApplicable,
             esi_applicable: esiApplicable,
             ...(reason ? { revision_reason: reason } : {}),
@@ -275,7 +286,10 @@ export function SalaryStructure() {
         form={(e) => (
           <FormGrid
             fields={[
+              { label: "Auto-split by Role", value: "No", options: ["No", "Yes"] },
+              { label: "Total gross for auto-split (₹)", value: e?.gross ?? 0, type: "number", min: 0, step: "any", required: false },
               { label: "Basic (₹)", value: e?.basic, type: "number", min: 0, step: "any" },
+              { label: "Role allowance (₹)", value: e?.roleAllowance ?? 0, type: "number", min: 0, step: "any", required: false },
               { label: "HRA (₹)", value: e?.hra, type: "number", min: 0, step: "any" },
               { label: "Conveyance (₹)", value: e?.conveyance, type: "number", min: 0, step: "any" },
               { label: "Special allowance (₹)", value: e?.special, type: "number", min: 0, step: "any" },
@@ -565,9 +579,10 @@ export function MonthlyPayroll() {
   );
 }
 
-export function printPayslip(slip: Slip, e: any) {
+export function printPayslip(slip: Slip, e: any, paper: PaperSize = "A4") {
   const earn: [string, number][] = [
     ["Basic", slip.basic],
+    ["Role allowance", slip.roleAllowance || 0],
     ["House rent allowance", slip.hra],
     ["Conveyance", slip.conveyance],
     ["Special allowance", slip.special],
@@ -580,6 +595,7 @@ export function printPayslip(slip: Slip, e: any) {
     ["ESI (0.75%)", slip.esi],
     ["Professional tax", slip.pt],
     ["Income tax (TDS)", slip.tds],
+    [`Late deduction (${slip.lateMinutes || 0} min)`, slip.lateDeduction || 0],
     ["Salary advance", slip.advance],
   ];
 
@@ -588,13 +604,14 @@ export function printPayslip(slip: Slip, e: any) {
     window.print();
     return;
   }
+  const margin = paper === "A5" ? "9mm" : "15mm";
   printWindow.document.write(`
     <!DOCTYPE html>
     <html>
       <head>
         <title>Payslip_${escapeHtml(slip.id)}_${escapeHtml((e.name || "Employee").replace(/\s+/g, "_"))}</title>
         <style>
-          @page { size: A4; margin: 15mm; }
+          @page { size: ${paper}; margin: ${margin}; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111; line-height: 1.4; padding: 20px; }
           .header { display: flex; justify-content: space-between; border-bottom: 2px solid #13213f; padding-bottom: 12px; margin-bottom: 16px; }
           .company-name { font-size: 20px; font-weight: bold; color: #13213f; }
@@ -673,11 +690,13 @@ export function printPayslip(slip: Slip, e: any) {
 export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClose: () => void }) {
   const { getEmp } = useLiveEmployees();
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [paperSize, setPaperSize] = useState<PaperSize>("A4");
 
   if (!slip) return null;
   const e = getEmp(slip.emp);
   const earn: [string, number][] = [
     ["Basic", slip.basic],
+    ["Role allowance", slip.roleAllowance || 0],
     ["House rent allowance", slip.hra],
     ["Conveyance", slip.conveyance],
     ["Special allowance", slip.special],
@@ -690,6 +709,7 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
     ["ESI (0.75%)", slip.esi],
     ["Professional tax", slip.pt],
     ["Income tax (TDS)", slip.tds],
+    [`Late deduction (${slip.lateMinutes || 0} min)`, slip.lateDeduction || 0],
     ["Salary advance", slip.advance],
   ];
 
@@ -738,7 +758,8 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
               ["Designation", e.designation],
               ["Department", e.dept],
               ["Paid days", `${slip.days} / 30`],
-              ["LOP days", String(slip.lop)],
+              ["LOP days", `${slip.lop}${slip.sandwichLopDays ? ` (incl. ${slip.sandwichLopDays} sandwich)` : ""}`],
+              ["Late minutes", `${slip.lateMinutes || 0} min`],
               ["Bank", e.bank],
               ["Account", e.account],
               ["UAN", e.uan],
@@ -776,22 +797,34 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">Computer-generated payslip — no signature required.</p>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => printPayslip(slip, e)}>
-            <Printer className="size-4" /> Print
+        <DialogFooter className="flex-wrap gap-2">
+          <div className="mr-auto inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+            {(["A4", "A5"] as PaperSize[]).map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setPaperSize(sz)}
+                className={paperSize === sz ? "rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground" : "rounded px-2 py-0.5 text-muted-foreground"}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
+          <Button variant="outline" onClick={() => printPayslip(slip, e, paperSize)}>
+            <Printer className="size-4" /> Print ({paperSize})
           </Button>
           {slip.backendId ? (
             <Button
               variant="outline"
               onClick={() =>
                 void downloadAuthedFile(
-                  `/hr/payroll-slips/${slip.backendId}/pdf/`,
-                  `${slip.id}_payslip.pdf`,
-                  `Downloading ${slip.id} PDF...`,
+                  `/hr/payroll-slips/${slip.backendId}/pdf/?paper=${paperSize.toLowerCase()}`,
+                  `${slip.id}_payslip_${paperSize}.pdf`,
+                  `Downloading ${slip.id} (${paperSize}) PDF...`,
                 )
               }
             >
-              <Download className="size-4" /> Download PDF
+              <Download className="size-4" /> PDF ({paperSize})
             </Button>
           ) : null}
           <Button disabled={!slip.backendId || sendingEmail} onClick={handleSendEmail}>

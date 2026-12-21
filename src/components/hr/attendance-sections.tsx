@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Camera, Check, ChevronLeft, ChevronRight, MapPin, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Download, MapPin, Plus, Settings, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -8,11 +8,13 @@ import { DataTable, DetailGrid, FormGrid } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { activeEmps, attendance as seedAttendance, empById, leaveTypes, leaves as seedLeaves, type AttStatus, type Employee, type Leave } from "@/data/hr";
 import { api, getStoredUser } from "@/lib/api";
+import { downloadAuthedFile } from "@/lib/download";
 import { useCan } from "@/lib/access";
 import { M, Person, axis, tip } from "./common";
 
@@ -157,6 +159,7 @@ export function useLiveEmployees() {
             bank: e.bank_name || "",
             account: e.account_number_masked || "",
             basic: Number(e.basic_salary) || 0,
+            roleAllowance: Number(e.role_allowance) || 0,
             hra: Number(e.hra) || 0,
             conveyance: Number(e.conveyance) || 0,
             special: Number(e.special_allowance) || 0,
@@ -168,7 +171,7 @@ export function useLiveEmployees() {
           setEmployees(mapped);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -207,7 +210,7 @@ export function useLiveLeaveTypes() {
           setTypes(mapped);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -224,7 +227,7 @@ export function AttendanceDashboard() {
       try {
         const cached = sessionStorage.getItem("zs_cached_attendance_records");
         if (cached) return JSON.parse(cached);
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -233,7 +236,7 @@ export function AttendanceDashboard() {
       try {
         const cached = sessionStorage.getItem("zs_cached_attendance_leaves");
         if (cached) return JSON.parse(cached);
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -261,7 +264,7 @@ export function AttendanceDashboard() {
         setRecords(mapped);
         try {
           sessionStorage.setItem("zs_cached_attendance_records", JSON.stringify(mapped));
-        } catch {}
+        } catch { }
       }
       if (leaveRes) {
         const list = Array.isArray(leaveRes) ? leaveRes : (leaveRes?.results ?? []);
@@ -281,7 +284,7 @@ export function AttendanceDashboard() {
         setLeaves(mapped);
         try {
           sessionStorage.setItem("zs_cached_attendance_leaves", JSON.stringify(mapped));
-        } catch {}
+        } catch { }
       }
     });
   }, []);
@@ -432,7 +435,7 @@ export function DailyAttendance() {
         }));
         setRows(mapped);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const day = rows.filter((a) => a.iso === date);
@@ -578,7 +581,7 @@ export function EmployeeAttendance() {
       const user = getStoredUser();
       const currentEmp = employees.find(
         (e) => (user?.email && e.email && e.email.toLowerCase() === user.email.toLowerCase()) ||
-               (user?.name && e.name && e.name.toLowerCase() === user.name.toLowerCase())
+          (user?.name && e.name && e.name.toLowerCase() === user.name.toLowerCase())
       );
       setEmp(currentEmp ? currentEmp.id : (employees[0]?.id ?? ""));
     }
@@ -603,7 +606,7 @@ export function EmployeeAttendance() {
         }));
         setAllRecs(mapped);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const selectedEmployee = employees.find((e) => e.id === emp || e.name === emp);
@@ -682,9 +685,9 @@ export function EmployeeAttendance() {
                 style={
                   a
                     ? {
-                        borderColor: `color-mix(in oklab, ${colors[(a.status as AttStatus) || "Present"] ?? "var(--primary)"} 45%, transparent)`,
-                        background: `color-mix(in oklab, ${colors[(a.status as AttStatus) || "Present"] ?? "var(--primary)"} 12%, transparent)`,
-                      }
+                      borderColor: `color-mix(in oklab, ${colors[(a.status as AttStatus) || "Present"] ?? "var(--primary)"} 45%, transparent)`,
+                      background: `color-mix(in oklab, ${colors[(a.status as AttStatus) || "Present"] ?? "var(--primary)"} 12%, transparent)`,
+                    }
                     : undefined
                 }
               >
@@ -767,7 +770,7 @@ export function LeaveRequests() {
         }));
         setRows(mapped);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const bal = (empId: string, code: string) =>
@@ -956,7 +959,7 @@ export function LeaveCalendar() {
         }));
         setAllLeaves(mapped);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const first = new Date(year, month - 1, 1).getDay();
@@ -1071,7 +1074,7 @@ export function LeaveTypes() {
           setLeaves(list);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   return (
@@ -1140,6 +1143,353 @@ export function LeaveTypes() {
           />
         )}
       />
+    </>
+  );
+}
+
+export function HolidayCalendar() {
+  const [holidays, setHolidays] = useState<any[]>([]);
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [openAdd, setOpenAdd] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [dateVal, setDateVal] = useState(() => new Date().toISOString().slice(0, 10));
+  const [nameVal, setNameVal] = useState("");
+  const [typeVal, setTypeVal] = useState("Public Holiday");
+  const [descVal, setDescVal] = useState("");
+  const csvRef = useRef<HTMLInputElement>(null);
+
+  const loadHolidays = () => {
+    api.get<any>("/hr/holidays/?page_size=200")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setHolidays(list);
+      })
+      .catch(() => setHolidays([]));
+  };
+
+  useEffect(() => {
+    loadHolidays();
+  }, []);
+
+  const handleAddHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dateVal || !nameVal.trim()) return;
+    setSaving(true);
+    try {
+      await api.post("/hr/holidays/", {
+        date: dateVal,
+        name: nameVal.trim(),
+        holiday_type: typeVal,
+        description: descVal.trim(),
+      });
+      toast.success(`Added holiday "${nameVal.trim()}" (${dateVal})`);
+      setOpenAdd(false);
+      setNameVal("");
+      setDescVal("");
+      loadHolidays();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add holiday");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCsvUpload = async (file: File | null) => {
+    if (!file) return;
+    setImporting(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post<any>("/hr/holidays/import-csv/", fd);
+      toast.success(res?.message || `Imported holidays from ${file.name}`);
+      loadHolidays();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to import holiday CSV");
+    } finally {
+      setImporting(false);
+      if (csvRef.current) csvRef.current.value = "";
+    }
+  };
+
+  const handleDeleteHoliday = async (id: number) => {
+    try {
+      await api.delete(`/hr/holidays/${id}/`);
+      toast.success("Holiday removed");
+      loadHolidays();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove holiday");
+    }
+  };
+
+  const year = monthCursor.getFullYear();
+  const monthIdx = monthCursor.getMonth();
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const firstDow = new Date(year, monthIdx, 1).getDay();
+  const monthLabel = monthCursor.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+  const holidayByDate = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const h of holidays) map.set(h.date, h);
+    return map;
+  }, [holidays]);
+
+  return (
+    <>
+      <SectionHeader
+        title="Holiday calendar"
+        description="Manage company & public holidays. Download sample CSV, fill in dates, and upload — sandwich leave & payroll sync automatically."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void downloadAuthedFile("/hr/holidays/sample-csv/", "holiday_calendar_sample.csv", "Downloading sample CSV...")}
+            >
+              <Download className="size-4" /> Sample CSV
+            </Button>
+            <input ref={csvRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => void handleCsvUpload(e.target.files?.[0] || null)} />
+            <Button variant="outline" size="sm" disabled={importing} onClick={() => csvRef.current?.click()}>
+              <Upload className="size-4" /> {importing ? "Importing..." : "Upload CSV"}
+            </Button>
+            <Button size="sm" onClick={() => setOpenAdd(true)}>
+              <Plus className="size-4" /> Add holiday
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Panel
+          title={monthLabel}
+          className="xl:col-span-2"
+          actions={
+            <div className="flex items-center gap-1">
+              <Button variant="outline" size="icon" className="size-8" onClick={() => setMonthCursor(new Date(year, monthIdx - 1, 1))}><ChevronLeft className="size-4" /></Button>
+              <Button variant="outline" size="icon" className="size-8" onClick={() => setMonthCursor(new Date(year, monthIdx + 1, 1))}><ChevronRight className="size-4" /></Button>
+            </div>
+          }
+        >
+          <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-semibold text-muted-foreground mb-2">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => <div key={d} className={d === "Sun" ? "text-destructive" : ""}>{d}</div>)}
+          </div>
+          <div className="grid grid-cols-7 gap-1.5">
+            {Array.from({ length: firstDow }).map((_, idx) => <div key={`empty-${idx}`} className="h-20 rounded-md bg-muted/20" />)}
+            {Array.from({ length: daysInMonth }).map((_, i) => {
+              const day = i + 1;
+              const iso = `${year}-${String(monthIdx + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+              const hol = holidayByDate.get(iso);
+              const isSunday = new Date(year, monthIdx, day).getDay() === 0;
+              return (
+                <div
+                  key={iso}
+                  onClick={() => {
+                    setDateVal(iso);
+                    if (!hol) setOpenAdd(true);
+                  }}
+                  className={cn(
+                    "h-20 cursor-pointer rounded-md border p-1.5 text-left transition-colors hover:border-primary",
+                    hol ? "border-primary bg-primary/10" : isSunday ? "border-destructive/30 bg-destructive/5" : "border-border bg-card",
+                  )}
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span className={isSunday ? "text-destructive" : ""}>{day}</span>
+                    {hol ? <CalendarDays className="size-3 text-primary" /> : null}
+                  </div>
+                  {hol ? (
+                    <p className="mt-1 line-clamp-2 text-[10.5px] font-medium text-primary leading-tight">{hol.name}</p>
+                  ) : isSunday ? (
+                    <p className="mt-1 text-[10px] text-destructive/80">Weekly Off</p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+
+        <Panel title="All configured holidays" description={`${holidays.length} holiday(s)`} bodyClassName="p-0">
+          {holidays.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">No holidays added yet. Download sample CSV or click + Add holiday.</div>
+          ) : (
+            <ul className="max-h-[480px] divide-y divide-border overflow-y-auto">
+              {holidays.map((h) => (
+                <li key={h.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm">
+                  <div>
+                    <p className="font-medium">{h.name}</p>
+                    <p className="text-xs text-muted-foreground">{h.date} · {h.holiday_type}</p>
+                  </div>
+                  <Button variant="ghost" size="icon" className="size-7 text-destructive" onClick={() => void handleDeleteHoliday(h.id)}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <Dialog open={openAdd} onOpenChange={setOpenAdd}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add holiday</DialogTitle>
+            <DialogDescription>Add a company or public holiday to the calendar.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleAddHoliday} className="space-y-3">
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground/80">Date *</span>
+              <Input type="date" value={dateVal} onChange={(e) => setDateVal(e.target.value)} required className="h-9" />
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground/80">Holiday name *</span>
+              <Input value={nameVal} onChange={(e) => setNameVal(e.target.value)} required placeholder="e.g. Onam / Independence Day" className="h-9" />
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground/80">Type</span>
+              <Select value={typeVal} onValueChange={setTypeVal}>
+                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {["Public Holiday", "Company Holiday", "Restricted Holiday"].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground/80">Description</span>
+              <Input value={descVal} onChange={(e) => setDescVal(e.target.value)} className="h-9" />
+            </label>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpenAdd(false)}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? "Saving..." : "Save holiday"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function AttendancePolicySettings() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [policy, setPolicy] = useState({
+    late_deduction_enabled: true,
+    late_grace_minutes: 0,
+    late_deduction_mode: "pro_rata",
+    late_fixed_rate_per_minute: 5,
+    sandwich_leave_enabled: true,
+    sandwich_apply_weekly_off: true,
+    sandwich_apply_holidays: true,
+    weekly_off_days: ["Sunday"] as string[],
+    own_vehicle_rate_per_km: 5,
+    company_vehicle_rate_per_km: 0,
+  });
+
+  useEffect(() => {
+    api.get<any>("/hr/policy/")
+      .then((res) => {
+        if (res) setPolicy((prev) => ({ ...prev, ...res }));
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.patch("/hr/policy/", policy);
+      toast.success("Attendance, Late Deduction & Sandwich Leave policy saved!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save HR policy");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <SectionHeader
+        title="Attendance & payroll policy"
+        description="Configure minute-based late salary deduction, sandwich leave cut rules, weekly offs, and travel rates."
+        actions={
+          <Button size="sm" onClick={handleSave} disabled={saving || loading}>
+            <Settings className="size-4" /> {saving ? "Saving..." : "Save policy"}
+          </Button>
+        }
+      />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="Minute-based late salary deduction" description="Deduct pay accurately for every late minute past shift start + grace">
+          <div className="space-y-4">
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Enable minute-wise late deduction in payroll</span>
+              <Switch checked={policy.late_deduction_enabled} onCheckedChange={(v) => setPolicy({ ...policy, late_deduction_enabled: v })} />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Grace minutes per day</span>
+                <Input type="number" min={0} value={policy.late_grace_minutes} onChange={(e) => setPolicy({ ...policy, late_grace_minutes: Number(e.target.value) || 0 })} className="h-9" />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Deduction calculation mode</span>
+                <Select value={policy.late_deduction_mode} onValueChange={(v) => setPolicy({ ...policy, late_deduction_mode: v })}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pro_rata">Pro-rata (Daily salary / 480 min × late min)</SelectItem>
+                    <SelectItem value="fixed_per_minute">Fixed ₹ per late minute</SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
+            </div>
+            {policy.late_deduction_mode === "fixed_per_minute" ? (
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Rate per late minute (₹)</span>
+                <Input type="number" min={0} step="0.5" value={policy.late_fixed_rate_per_minute} onChange={(e) => setPolicy({ ...policy, late_fixed_rate_per_minute: Number(e.target.value) || 0 })} className="h-9" />
+              </label>
+            ) : null}
+          </div>
+        </Panel>
+
+        <Panel title="Sandwich leave & weekly off rules" description="Count holidays or Sundays between adjacent absences/leaves as LOP days">
+          <div className="space-y-3">
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Enable sandwich leave deduction</span>
+              <Switch checked={policy.sandwich_leave_enabled} onCheckedChange={(v) => setPolicy({ ...policy, sandwich_leave_enabled: v })} />
+            </label>
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Apply to weekly offs (e.g., Sat + Mon cuts Sunday)</span>
+              <Switch checked={policy.sandwich_apply_weekly_off} onCheckedChange={(v) => setPolicy({ ...policy, sandwich_apply_weekly_off: v })} />
+            </label>
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Apply to holiday calendar dates between leaves</span>
+              <Switch checked={policy.sandwich_apply_holidays} onCheckedChange={(v) => setPolicy({ ...policy, sandwich_apply_holidays: v })} />
+            </label>
+            <div className="rounded-md border border-border p-3">
+              <p className="text-xs font-medium text-foreground/80 mb-2">Weekly off day(s)</p>
+              <div className="flex flex-wrap gap-2">
+                {["Sunday", "Saturday", "Friday"].map((day) => {
+                  const active = policy.weekly_off_days.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() =>
+                        setPolicy({
+                          ...policy,
+                          weekly_off_days: active ? policy.weekly_off_days.filter((d) => d !== day) : [...policy.weekly_off_days, day],
+                        })
+                      }
+                      className={cn("rounded-md border px-3 py-1 text-xs font-medium", active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground")}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </Panel>
+      </div>
     </>
   );
 }

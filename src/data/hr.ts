@@ -8,7 +8,7 @@ export const TODAY = "2026-09-27";
 export const departments: { id: string; name: string; head: string; location: string; budget: number }[] = [];
 export const designations: { id: string; title: string; dept: string; grade: string; band: [number, number] }[] = [];
 
-export type Employee = { pk?: number; id: string; name: string; initials: string; gender: "Male" | "Female"; dept: string; designation: string; phone: string; email: string; joined: string; joinedIso: string; dob: string; dobIso: string; status: "Active" | "On Leave" | "Probation" | "Resigned"; city: string; address: string; blood: string; pan: string; uan: string; bank: string; account: string; basic: number; hra: number; conveyance: number; special: number; gross: number; pfApplicable?: boolean; esiApplicable?: boolean; manager: string; type: "Full-time" | "Contract"; vehicle: "Two-wheeler" | "Car" | "None" };
+export type Employee = { pk?: number; id: string; name: string; initials: string; gender: "Male" | "Female"; dept: string; designation: string; phone: string; email: string; joined: string; joinedIso: string; dob: string; dobIso: string; status: "Active" | "On Leave" | "Probation" | "Resigned"; city: string; address: string; blood: string; pan: string; uan: string; bank: string; account: string; basic: number; roleAllowance?: number; hra: number; conveyance: number; special: number; gross: number; pfApplicable?: boolean; esiApplicable?: boolean; manager: string; type: "Full-time" | "Contract"; vehicle: "Own Vehicle" | "Company Vehicle" | "None" };
 
 export const employees: Employee[] = [];
 export const activeEmps: Employee[] = [];
@@ -41,7 +41,7 @@ const defaultEmp: Employee = {
   gross: 40000,
   manager: "",
   type: "Full-time",
-  vehicle: "Two-wheeler",
+  vehicle: "Own Vehicle",
 };
 
 export const empById = (id: string): Employee =>
@@ -90,11 +90,16 @@ export const places: Place[] = [
   { name: "Kakkanad Infopark", x: 58, y: 61, lat: 10.0159, lng: 76.3639 },
   { name: "Chalakudy", x: 58, y: 40, lat: 10.3070, lng: 76.3331 },
 ];
-export const DEFAULT_RATE = { "Two-wheeler": 4.5, Car: 9, None: 0 } as const;
-export const getTravelRates = (): { "Two-wheeler": number; Car: number; None: number } => {
+export const DEFAULT_RATE = { "Own Vehicle": 5, "Company Vehicle": 0, None: 0 } as const;
+export const normalizeVehicleType = (v?: string | null): "Own Vehicle" | "Company Vehicle" | "None" => {
+  if (!v || v === "None") return "None";
+  if (v === "Company Vehicle") return "Company Vehicle";
+  return "Own Vehicle";
+};
+export const getTravelRates = (): { "Own Vehicle": number; "Company Vehicle": number; None: number } => {
   if (typeof window !== "undefined") {
     try {
-      const stored = localStorage.getItem("zs_travel_rates");
+      const stored = localStorage.getItem("zs_travel_rates_v2");
       if (stored) return JSON.parse(stored);
     } catch { }
   }
@@ -107,7 +112,7 @@ export const distanceBetween = (a: Place, b: Place) => Math.round(Math.hypot(a.x
 
 // ---------- Payroll ----------
 export const PT = 208; // Kerala professional tax (monthly equivalent, half-yearly slab ₹1,250)
-export type Slip = { id: string; emp: string; month: string; iso: string; days: number; lop: number; basic: number; hra: number; conveyance: number; special: number; overtime: number; ta: number; adjust: number; pf: number; esi: number; pt: number; tds: number; advance: number; gross: number; deductions: number; net: number };
+export type Slip = { id: string; emp: string; month: string; iso: string; days: number; lop: number; basic: number; roleAllowance?: number; hra: number; conveyance: number; special: number; overtime: number; ta: number; adjust: number; pf: number; esi: number; pt: number; tds: number; advance: number; lateMinutes?: number; lateDeduction?: number; sandwichLopDays?: number; gross: number; deductions: number; net: number };
 export const months = ["Apr 2026", "May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026"];
 export type Run = { id: string; month: string; status: "Draft" | "Review" | "Approved" | "Processed"; employees: number; gross: number; deductions: number; net: number; processed: string; by: string };
 export const payrollRuns: Run[] = [];

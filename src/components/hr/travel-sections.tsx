@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { inr } from "@/lib/format";
-import { RATE, distanceBetween, empById, employees, places, getTravelRates, type Place, type Travel } from "@/data/hr";
+import { RATE, distanceBetween, empById, employees, normalizeVehicleType, places, getTravelRates, type Place, type Travel } from "@/data/hr";
 import { api, getStoredUser } from "@/lib/api";
 import { useCan } from "@/lib/access";
 import { M, Person, axis, sum, tip } from "./common";
@@ -96,7 +96,7 @@ export function useLiveTravelClaims() {
             purpose: t.purpose || "Service",
             customer: t.customer || "Customer",
             status: t.status as Travel["status"],
-            vehicle: t.vehicle || "Two-wheeler",
+            vehicle: normalizeVehicleType(t.vehicle),
             routeGeometry: Array.isArray(t.route_geometry) ? t.route_geometry : undefined,
           };
         });
@@ -167,7 +167,7 @@ export function TravelDashboard() {
           label="On the road now"
           value={String(rows.filter((t) => t.status === "In progress").length)}
         />
-        <KpiCard label="Rates" value="₹4.5 / ₹9" hint="per km · two-wheeler / car" />
+        <KpiCard label="Rates" value={`₹${getTravelRates()["Own Vehicle"]} / ₹${getTravelRates()["Company Vehicle"]}`} hint="per km · own / company vehicle" />
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel title="Distance by employee" className="xl:col-span-2">
@@ -488,7 +488,7 @@ const getActiveTripKey = (user: ReturnType<typeof getStoredUser>) => {
 interface ActiveTripData {
   step: number;
   emp: string;
-  vehicle: "Two-wheeler" | "Car";
+  vehicle: "Own Vehicle" | "Company Vehicle";
   purpose: string;
   customer: string;
   from: Place;
@@ -566,12 +566,12 @@ export function StartTravel() {
       gross: 80000,
       manager: "Administrator",
       type: "Full-time" as const,
-      vehicle: "Two-wheeler" as const,
+      vehicle: "Own Vehicle" as const,
     };
   }, [storedUser]);
 
   const [emp, setEmp] = useState(currentUserDriver.id);
-  const [vehicle, setVehicle] = useState<"Two-wheeler" | "Car">(currentUserDriver.vehicle === "Car" ? "Car" : "Two-wheeler");
+  const [vehicle, setVehicle] = useState<"Own Vehicle" | "Company Vehicle">(currentUserDriver.vehicle === "Company Vehicle" ? "Company Vehicle" : "Own Vehicle");
   const [logForOther, setLogForOther] = useState(false);
   const [purpose, setPurpose] = useState("ID card delivery");
   const [customer, setCustomer] = useState("St. Thomas HSS, Thrissur");
@@ -588,7 +588,7 @@ export function StartTravel() {
   useEffect(() => {
     if (!logForOther && step === 0) {
       setEmp(currentUserDriver.id);
-      setVehicle(currentUserDriver.vehicle === "Car" ? "Car" : "Two-wheeler");
+      setVehicle(currentUserDriver.vehicle === "Company Vehicle" ? "Company Vehicle" : "Own Vehicle");
     }
   }, [currentUserDriver, logForOther, step]);
 
@@ -605,8 +605,25 @@ export function StartTravel() {
   const [lastPing, setLastPing] = useState<string | null>(null);
 
   const e = allEmps.find((x) => x.id === emp || (x as any).pk === emp) || currentUserDriver;
-  const travelRates = getTravelRates();
-  const rate = travelRates[vehicle] ?? 4.5;
+  const [travelRates, setTravelRates] = useState(getTravelRates);
+  useEffect(() => {
+    api.get<any>("/hr/policy/")
+      .then((p) => {
+        if (p) {
+          const next = {
+            "Own Vehicle": Number(p.own_vehicle_rate_per_km ?? 5),
+            "Company Vehicle": Number(p.company_vehicle_rate_per_km ?? 0),
+            None: 0,
+          };
+          setTravelRates(next);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("zs_travel_rates_v2", JSON.stringify(next));
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+  const rate = travelRates[vehicle] ?? 5;
   const km = calculatedKm || (to ? Math.round(distanceBetween(from, to) * 10) / 10 : 0);
   const isZeroDistance = km < 0.2 && stops.length === 0;
 
@@ -993,21 +1010,21 @@ export function StartTravel() {
                   </div>
                   <Select
                     value={vehicle}
-                    onValueChange={(v: "Two-wheeler" | "Car") => setVehicle(v)}
+                    onValueChange={(v: "Own Vehicle" | "Company Vehicle") => setVehicle(v)}
                     disabled={step > 0}
                   >
-                    <SelectTrigger className="h-8 text-xs w-38 bg-muted/40">
+                    <SelectTrigger className="h-8 text-xs w-48 bg-muted/40">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Two-wheeler">
+                      <SelectItem value="Own Vehicle">
                         <span className="flex items-center gap-1.5">
-                          <Bike className="size-3.5 text-primary" /> Two-wheeler (₹4.5/km)
+                          <Bike className="size-3.5 text-primary" /> Own Vehicle (₹{travelRates["Own Vehicle"]}/km)
                         </span>
                       </SelectItem>
-                      <SelectItem value="Car">
+                      <SelectItem value="Company Vehicle">
                         <span className="flex items-center gap-1.5">
-                          <Car className="size-3.5 text-primary" /> Car (₹9.0/km)
+                          <Car className="size-3.5 text-primary" /> Company Vehicle (₹{travelRates["Company Vehicle"]}/km)
                         </span>
                       </SelectItem>
                     </SelectContent>
@@ -1497,7 +1514,7 @@ export function TravelDetail({ id }: { id: string }) {
             purpose: res.purpose || "Service",
             customer: res.customer || "Customer",
             status: res.status as Travel["status"],
-            vehicle: res.vehicle || "Two-wheeler",
+            vehicle: normalizeVehicleType(res.vehicle),
             routeGeometry: Array.isArray(res.route_geometry) ? res.route_geometry : undefined,
           });
         }
@@ -1648,8 +1665,25 @@ export function TravelAllowance() {
   const { claims: storeRows } = useLiveTravelClaims();
   const [rates, setRates] = useState(getTravelRates());
   const [configOpen, setConfigOpen] = useState(false);
-  const [twoWheelerRate, setTwoWheelerRate] = useState(rates["Two-wheeler"]);
-  const [carRate, setCarRate] = useState(rates["Car"]);
+  const [ownVehicleRate, setOwnVehicleRate] = useState(rates["Own Vehicle"]);
+  const [companyVehicleRate, setCompanyVehicleRate] = useState(rates["Company Vehicle"]);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  useEffect(() => {
+    api.get<any>("/hr/policy/")
+      .then((p) => {
+        if (p) {
+          const own = Number(p.own_vehicle_rate_per_km ?? 5);
+          const comp = Number(p.company_vehicle_rate_per_km ?? 0);
+          const next = { "Own Vehicle": own, "Company Vehicle": comp, None: 0 };
+          setRates(next);
+          setOwnVehicleRate(own);
+          setCompanyVehicleRate(comp);
+          if (typeof window !== "undefined") localStorage.setItem("zs_travel_rates_v2", JSON.stringify(next));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const rows = Object.values(
     storeRows.reduce<
@@ -1670,7 +1704,7 @@ export function TravelAllowance() {
     <>
       <SectionHeader
         title="Travel allowance"
-        description={`Verified allowances per employee synced with monthly payroll. Rates: two-wheeler ₹${rates["Two-wheeler"].toFixed(2)}/km, car ₹${rates.Car.toFixed(2)}/km.`}
+        description={`Verified allowances per employee synced with monthly payroll. Rates: Own Vehicle ₹${rates["Own Vehicle"].toFixed(2)}/km, Company Vehicle ₹${rates["Company Vehicle"].toFixed(2)}/km.`}
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" onClick={() => setConfigOpen(true)}>
@@ -1696,42 +1730,56 @@ export function TravelAllowance() {
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-3">
-            <Field label="Two-wheeler rate (₹ / km)">
+            <Field label="Own Vehicle rate (₹ / km)">
               <Input
                 type="number"
                 step="0.5"
-                value={twoWheelerRate}
-                onChange={(e) => setTwoWheelerRate(Number(e.target.value) || 0)}
+                min="0"
+                value={ownVehicleRate}
+                onChange={(e) => setOwnVehicleRate(Number(e.target.value) || 0)}
               />
             </Field>
-            <Field label="Car rate (₹ / km)">
+            <Field label="Company Vehicle rate (₹ / km)">
               <Input
                 type="number"
                 step="0.5"
-                value={carRate}
-                onChange={(e) => setCarRate(Number(e.target.value) || 0)}
+                min="0"
+                value={companyVehicleRate}
+                onChange={(e) => setCompanyVehicleRate(Number(e.target.value) || 0)}
               />
             </Field>
             <p className="text-xs text-muted-foreground">
-              These rates apply automatically to new trips and synced payroll allowances.
+              Saved directly to HR Policy on the server; applies automatically to new trips and monthly payroll.
             </p>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfigOpen(false)}>
+            <Button variant="outline" onClick={() => setConfigOpen(false)} disabled={savingPolicy}>
               Cancel
             </Button>
             <Button
-              onClick={() => {
-                const newRates = { "Two-wheeler": twoWheelerRate, Car: carRate, None: 0 };
-                if (typeof window !== "undefined") {
-                  localStorage.setItem("zs_travel_rates", JSON.stringify(newRates));
+              disabled={savingPolicy}
+              onClick={async () => {
+                setSavingPolicy(true);
+                try {
+                  await api.patch("/hr/policy/", {
+                    own_vehicle_rate_per_km: ownVehicleRate,
+                    company_vehicle_rate_per_km: companyVehicleRate,
+                  });
+                  const newRates = { "Own Vehicle": ownVehicleRate, "Company Vehicle": companyVehicleRate, None: 0 };
+                  if (typeof window !== "undefined") {
+                    localStorage.setItem("zs_travel_rates_v2", JSON.stringify(newRates));
+                  }
+                  setRates(newRates);
+                  setConfigOpen(false);
+                  toast.success("Travel allowance policy saved to server!");
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to save travel rates");
+                } finally {
+                  setSavingPolicy(false);
                 }
-                setRates(newRates);
-                setConfigOpen(false);
-                toast.success("Travel allowance rates updated successfully!");
               }}
             >
-              Save Policy
+              {savingPolicy ? "Saving..." : "Save Policy"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1742,7 +1790,7 @@ export function TravelAllowance() {
         entity="employee"
         search={(r) => empById(r.emp)?.name ?? r.emp}
         removeLabel={null}
-        filters={[{ label: "Vehicles", get: (r) => empById(r.emp)?.vehicle ?? "Two-wheeler" }]}
+        filters={[{ label: "Vehicles", get: (r) => empById(r.emp)?.vehicle ?? "Own Vehicle" }]}
         columns={[
           {
             key: "e",
@@ -1750,8 +1798,8 @@ export function TravelAllowance() {
             sort: (r) => empById(r.emp)?.name ?? r.emp,
             render: (r) => (
               <Person
-                e={empById(r.emp) ?? ({ id: r.emp, name: r.emp, initials: "EM", vehicle: "Two-wheeler" } as any)}
-                sub={empById(r.emp)?.vehicle ?? "Two-wheeler"}
+                e={empById(r.emp) ?? ({ id: r.emp, name: r.emp, initials: "EM", vehicle: "Own Vehicle" } as any)}
+                sub={empById(r.emp)?.vehicle ?? "Own Vehicle"}
               />
             ),
           },

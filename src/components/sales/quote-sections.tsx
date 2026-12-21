@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  CalendarPlus,
   Check,
   Copy,
   Download,
@@ -11,6 +12,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  Search,
   Send,
   ShoppingCart,
   Trash2,
@@ -30,10 +32,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { inr } from "@/lib/format";
 import { defaultTerms, type Attachment, type Line, type Quotation, type QuoteStatus } from "@/data/sales";
-import { api } from "@/lib/api";
-import { downloadAuthedFile } from "@/lib/download";
+import { api, resolveMediaUrl } from "@/lib/api";
+import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { currentUser } from "@/lib/user";
-import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, printDocumentSheet, Timeline } from "./shared";
+import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, printDocumentSheet, Timeline, uploadSalesFiles } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const M = ({ children }: { children: React.ReactNode }) => <span className="text-muted-foreground">{children}</span>;
@@ -262,6 +264,20 @@ function useQuoteActions(onMutated?: () => void) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (converting) {
+                  if (typeof sessionStorage !== "undefined") {
+                    sessionStorage.setItem("pending_quote_convert", String(converting.backendId || converting.id));
+                  }
+                  setConverting(null);
+                  nav({ to: "/sales/$section", params: { section: "new-invoice" } });
+                }
+              }}
+            >
+              <Pencil className="size-4 mr-1.5" /> Edit Items &amp; Bill
+            </Button>
             <AlertDialogAction
               onClick={async () => {
                 if (converting) {
@@ -276,7 +292,7 @@ function useQuoteActions(onMutated?: () => void) {
                 setConverting(null);
               }}
             >
-              Convert to invoice
+              Quick Convert As-Is
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -998,11 +1014,107 @@ export function QuoteTemplates() {
   );
 }
 
+export function QuotePriceHistory() {
+  const [rows, setRows] = useState<any[]>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const loadHistory = useCallback((q = "") => {
+    setLoading(true);
+    api.get<any>(`/sales/quotations/price-history/${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`)
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setRows(list);
+      })
+      .catch(() => setRows([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadHistory("");
+  }, [loadHistory]);
+
+  return (
+    <>
+      <SectionHeader
+        title="Quotation price history"
+        description="Search past quoted prices by customer or product so you always quote consistent rates."
+        actions={<ExportButtons filenamePrefix="quotation_price_history" moduleName="Quotations" />}
+      />
+      <div className="flex flex-wrap gap-2">
+        <div className="relative flex-1 min-w-60 max-w-md">
+          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              loadHistory(e.target.value);
+            }}
+            placeholder="Filter by customer, product, or quotation code..."
+            className="h-9 pl-8"
+          />
+        </div>
+      </div>
+      <Panel title="Quoted rates history" description={loading ? "Loading..." : `${rows.length} record(s)`} bodyClassName="p-0">
+        {rows.length === 0 ? (
+          <div className="p-5">
+            <EmptyState title="No quoted prices found" description="Create a quotation to start building customer item rate history." />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Quotation</TableHead>
+                  <TableHead>Customer</TableHead>
+                  <TableHead>Product</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead className="text-right">Quoted Rate (₹)</TableHead>
+                  <TableHead className="text-right">Disc %</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((r, idx) => (
+                  <TableRow key={`${r.quotation_code}-${r.item_code}-${idx}`}>
+                    <TableCell className="text-muted-foreground">{r.quotation_date}</TableCell>
+                    <TableCell>
+                      <Link to="/quotations/view/$id" params={{ id: r.quotation_code }} className="font-medium text-accent hover:underline">
+                        {r.quotation_code}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{r.customer_name}</TableCell>
+                    <TableCell>
+                      <span className="font-medium">{r.item_name}</span>
+                      <span className="ml-1.5 text-xs text-muted-foreground">({r.item_code})</span>
+                    </TableCell>
+                    <TableCell className="text-right tabular">{r.quantity}</TableCell>
+                    <TableCell className="text-right font-semibold tabular">{inr(Number(r.unit_price) || 0)}</TableCell>
+                    <TableCell className="text-right tabular">{Number(r.discount_percentage) || 0}%</TableCell>
+                    <TableCell><QuoteBadge s={(r.status || "Draft") as QuoteStatus} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </Panel>
+    </>
+  );
+}
+
 export function QuoteDetail({ id }: { id: string }) {
   const [qData, setQData] = useState<LiveQuotation | null>(null);
   const [quoteAttachments, setQuoteAttachments] = useState<Attachment[]>([]);
   const [uploadingAtt, setUploadingAtt] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [paperSize, setPaperSize] = useState<PaperSize>("A4");
+  const [meetingOpen, setMeetingOpen] = useState(false);
+  const [meetingDate, setMeetingDate] = useState(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+  const [meetingTime, setMeetingTime] = useState("10:30");
+  const [meetingNote, setMeetingNote] = useState("");
+  const [savingMeeting, setSavingMeeting] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -1011,8 +1123,19 @@ export function QuoteDetail({ id }: { id: string }) {
       const mapped = mapQuotation(res);
       setQData(mapped);
       try {
-        const attRes = await api.get<any>(`/sales/attachments/?quotation=${res.id}&page_size=100`);
+        const [attRes, docRes] = await Promise.all([
+          api.get<any>(`/sales/attachments/?quotation=${res.id}&page_size=100`).catch(() => []),
+          api.get<any>(`/documents/?record=${encodeURIComponent(mapped.id)}&page_size=100`).catch(() => []),
+        ]);
         const attList = Array.isArray(attRes) ? attRes : (attRes?.results ?? []);
+        const docList = Array.isArray(docRes) ? docRes : (docRes?.results ?? []);
+        const docUrlByName = new Map<string, string>();
+        for (const d of docList) {
+          if (d?.name && d?.file) {
+            const url = resolveMediaUrl(d.file);
+            if (url) docUrlByName.set(String(d.name), url);
+          }
+        }
         setQuoteAttachments(
           attList.map((x: any) => ({
             id: String(x.id),
@@ -1024,6 +1147,7 @@ export function QuoteDetail({ id }: { id: string }) {
             record: x.record_ref || mapped.id,
             category: x.category || "Quotation",
             customer: x.customer_name || mapped.customer,
+            fileUrl: docUrlByName.get(String(x.name)),
           })),
         );
       } catch {
@@ -1090,26 +1214,43 @@ export function QuoteDetail({ id }: { id: string }) {
     if (!q.backendId) return;
     setUploadingAtt(true);
     try {
-      for (const f of Array.from(files)) {
-        const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
-        const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : ["xls", "xlsx", "csv"].includes(ext) ? "Excel" : ext === "zip" ? "ZIP" : "Word";
-        await api.post("/sales/attachments/", {
-          name: f.name,
-          file_type: fileType,
-          file_size: `${Math.max(0.1, f.size / 1048576).toFixed(1)} MB`,
-          category: "Quotation",
-          customer: q.customerBackendId || null,
-          quotation: q.backendId,
-          record_ref: q.id,
-          uploaded_by: currentUser.name,
-        });
-      }
+      await uploadSalesFiles(Array.from(files), {
+        category: "Quotation",
+        recordRef: q.id,
+        customerId: q.customerBackendId || null,
+        quotationId: q.backendId,
+        customerName: q.customer,
+      });
       toast.success(`Attached ${files.length} file(s) to ${q.id}`);
       await loadDetail();
     } catch (err: any) {
       toast.error(err?.message || "Failed to save attachment");
     } finally {
       setUploadingAtt(false);
+    }
+  };
+
+  const handleScheduleMeeting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!meetingDate || !q.customer) return;
+    setSavingMeeting(true);
+    try {
+      await api.post("/sales/follow-ups/", {
+        customer: q.customer,
+        quotation: q.backendId || null,
+        follow_up_type: "Meeting",
+        scheduled_date: meetingDate,
+        scheduled_time: meetingTime ? `${meetingTime}:00` : null,
+        notes: meetingNote.trim() || `Follow-up meeting for quotation ${q.id}`,
+        status: "Scheduled",
+      });
+      toast.success(`Meeting scheduled for ${meetingDate}${meetingTime ? ` at ${meetingTime}` : ""}`);
+      setMeetingOpen(false);
+      setMeetingNote("");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to schedule meeting");
+    } finally {
+      setSavingMeeting(false);
     }
   };
 
@@ -1137,7 +1278,19 @@ export function QuoteDetail({ id }: { id: string }) {
             {q.customer} · valid till {q.validTill}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+            {(["A4", "A5"] as PaperSize[]).map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setPaperSize(sz)}
+                className={paperSize === sz ? "rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground" : "rounded px-2 py-0.5 text-muted-foreground"}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
           <Button variant="outline" size="sm" onClick={() => a.setPreview(q)}>
             <Eye className="size-4" /> Preview
           </Button>
@@ -1153,18 +1306,22 @@ export function QuoteDetail({ id }: { id: string }) {
                 partyAddress: q.customerAddress || "",
                 partyGstin: q.customerGstin || "",
                 lines: q.lines,
+                paper: paperSize,
                 extraMeta: [["Valid Till", q.validTill], ["Status", q.status]],
               })
             }
           >
-            <Printer className="size-4" /> Print
+            <Printer className="size-4" /> Print ({paperSize})
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void downloadAuthedFile(`/sales/quotations/${q.backendId || q.id}/pdf/`, `${q.id}.pdf`, `Downloading ${q.id} PDF...`)}
+            onClick={() => void downloadAuthedFile(`/sales/quotations/${q.backendId || q.id}/pdf/?paper=${paperSize.toLowerCase()}`, `${q.id}_${paperSize}.pdf`, `Downloading ${q.id} (${paperSize}) PDF...`)}
           >
-            <Download className="size-4" /> Download PDF
+            <Download className="size-4" /> PDF ({paperSize})
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setMeetingOpen(true)}>
+            <CalendarPlus className="size-4" /> Schedule Meeting
           </Button>
           {q.status !== "Converted" ? (
             <Button variant="outline" size="sm" onClick={() => a.setEditing(q)}>
@@ -1250,6 +1407,31 @@ export function QuoteDetail({ id }: { id: string }) {
         </div>
       </div>
       {a.dialogs}
+      <Dialog open={meetingOpen} onOpenChange={setMeetingOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Schedule follow-up meeting</DialogTitle>
+            <DialogDescription>Set a reminder for {q.customer} regarding {q.id}.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleScheduleMeeting} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Meeting date" required>
+                <Input type="date" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} required className="h-9" />
+              </Field>
+              <Field label="Time">
+                <Input type="time" value={meetingTime} onChange={(e) => setMeetingTime(e.target.value)} className="h-9" />
+              </Field>
+            </div>
+            <Field label="Meeting notes / agenda">
+              <Textarea rows={3} value={meetingNote} onChange={(e) => setMeetingNote(e.target.value)} placeholder={`Review quotation ${q.id} with customer`} />
+            </Field>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setMeetingOpen(false)} disabled={savingMeeting}>Cancel</Button>
+              <Button type="submit" disabled={savingMeeting}>{savingMeeting ? "Scheduling..." : "Save meeting"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

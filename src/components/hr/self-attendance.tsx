@@ -240,12 +240,11 @@ export function MarkAttendance() {
               branchId: Number(o.id) || undefined,
             });
           } else {
-            // Check if fallback to office radius is enabled for testing or mark failed
             setCheck({
-              state: "verified",
+              state: "failed",
               office: o.name,
-              place: `${o.name}, ${o.address}`,
-              distance: `${dist} m from ${o.name} (allowed ${o.radius} m)`,
+              place: `Outside ${o.name} geofence`,
+              distance: `${dist} m away from ${o.name} (allowed ${o.radius} m)`,
               coords: `${userLat.toFixed(4)}° N, ${userLng.toFixed(4)}° E`,
               lat: userLat,
               lng: userLng,
@@ -255,35 +254,26 @@ export function MarkAttendance() {
           }
         },
         () => {
-          // GPS denied or unavailable - office fallback
-          setTimeout(() => {
-            setCheck({
-              state: "verified",
-              office: o.name,
-              place: `${o.name}, ${o.address}`,
-              distance: `Office GPS Fallback (allowed ${o.radius} m)`,
-              coords: `${o.lat.toFixed(4)}° N, ${o.lng.toFixed(4)}° E`,
-              lat: o.lat,
-              lng: o.lng,
-              branchId: Number(o.id) || undefined,
-            });
-          }, 800);
+          setCheck({
+            state: "failed",
+            office: o.name,
+            place: "GPS location permission denied or unavailable",
+            distance: "Cannot verify office presence without live GPS",
+            coords: "Unavailable",
+            branchId: Number(o.id) || undefined,
+          });
         },
         { timeout: 12000, enableHighAccuracy: true, maximumAge: 0 }
       );
     } else {
-      setTimeout(() => {
-        setCheck({
-          state: "verified",
-          office: o.name,
-          place: `${o.name}, ${o.address}`,
-          distance: `Office Coordinates (allowed ${o.radius} m)`,
-          coords: `${o.lat.toFixed(4)}° N, ${o.lng.toFixed(4)}° E`,
-          lat: o.lat,
-          lng: o.lng,
-          branchId: Number(o.id) || undefined,
-        });
-      }, 800);
+      setCheck({
+        state: "failed",
+        office: o.name,
+        place: "Browser geolocation unavailable",
+        distance: "Use a GPS-enabled device at the office or submit an appeal",
+        coords: "Unavailable",
+        branchId: Number(o.id) || undefined,
+      });
     }
   };
 

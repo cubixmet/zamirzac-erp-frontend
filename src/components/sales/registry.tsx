@@ -21,6 +21,7 @@ export const quotationSections: Sec[] = [
   { slug: "", label: "Dashboard", group: "Overview", component: Q.QuoteDashboard, description: "Quotation pipeline, win rate and accepted quotations." },
   { slug: "list", label: "All Quotations", group: "Quotations", component: Q.QuoteList, description: "All quotations with status and conversion.", aliases: ["view"] },
   { slug: "create", label: "Create Quotation", group: "Quotations", component: Q.QuoteCreate, description: "Prepare a new quotation." },
+  { slug: "price-history", label: "Price History", group: "Quotations", component: Q.QuotePriceHistory, description: "Historical quoted item rates by customer." },
   { slug: "templates", label: "Templates", group: "Quotations", component: Q.QuoteTemplates, description: "Reusable quotation templates." },
 ];
 

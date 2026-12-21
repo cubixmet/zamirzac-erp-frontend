@@ -34,6 +34,8 @@ export const attendanceSections: Sec[] = [
   { slug: "employee", label: "Employee Attendance", group: "Attendance", component: A.EmployeeAttendance, description: "Monthly attendance calendar per employee." },
   { slug: "leave", label: "Leave Requests", group: "Leave", component: A.LeaveRequests, description: "Leave applications and approvals." },
   { slug: "calendar", label: "Leave Calendar", group: "Leave", component: A.LeaveCalendar, description: "Who is on leave, by day." },
+  { slug: "holidays", label: "Holiday Calendar", group: "Leave", component: A.HolidayCalendar, description: "Public & company holidays with CSV import." },
+  { slug: "policy", label: "Attendance & Pay Policy", group: "Leave", requires: "Edit", component: A.AttendancePolicySettings, description: "Minute-wise late deduction, sandwich leave & off days." },
   { slug: "types", label: "Leave Types", group: "Leave", requires: "Edit", component: A.LeaveTypes, description: "Leave entitlements and rules." },
 ];
 export const travelSections: Sec[] = [

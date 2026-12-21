@@ -22,6 +22,7 @@ import { currentUser } from "@/lib/user";
 import type { Attachment } from "@/data/sales";
 import { items, itemName, pTotals, purchaseAttachments, purchaseOrders, purchaseReturns, supplierPayments, suppliers, type Bill, type PLine, type PO, type PurchaseReturn } from "@/data/ops";
 import { ops, useOps } from "@/data/ops-store";
+import { QuickCreateBranchDialog, QuickCreateProductDialog, QuickCreateSupplierDialog } from "@/components/erp/QuickCreateModals";
 import { LineEditor, Steps, axis, chartColors, k, sum, tip } from "./common";
 
 const buyable = items.filter((i) => i.type === "Raw Material" || i.type === "Consumable");
@@ -385,18 +386,27 @@ export function NewPurchaseOrder() {
   const nav = useNavigate();
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
   const [supplierId, setSupplierId] = useState<string>("");
   const [lines, setLines] = useState<PLine[]>([]);
   const [orderDate, setOrderDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [expectedDate, setExpectedDate] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
   const [notes, setNotes] = useState("Please mention PO number on the invoice. Deliver between 10 AM and 5 PM.");
   const [saving, setSaving] = useState(false);
+  const [supQuickOpen, setSupQuickOpen] = useState(false);
+  const [prodQuickOpen, setProdQuickOpen] = useState(false);
+  const [branchQuickOpen, setBranchQuickOpen] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      api.get<any>("/parties/suppliers/"),
-      api.get<any>("/catalog/items/"),
-    ]).then(([supRes, itemRes]) => {
+      api.get<any>("/parties/suppliers/?page_size=200"),
+      api.get<any>("/catalog/items/?page_size=200"),
+      api.get<any>("/branches/?active_only=true&page_size=100").catch(() => []),
+    ]).then(([supRes, itemRes, branchRes]) => {
+      const bList = Array.isArray(branchRes) ? branchRes : (branchRes?.results ?? []);
+      setBranchesList(bList);
+      if (bList.length > 0) setDeliverTo(bList[0].name);
+
       const sList = Array.isArray(supRes) ? supRes : (supRes?.results ?? []);
       const mappedSups = sList.map((s: any) => ({
         id: String(s.id),
@@ -422,6 +432,7 @@ export function NewPurchaseOrder() {
         category: item.category_name || "Raw Materials",
         type: (item.item_type || "Raw Material") as any,
         uom: item.uom_code || "Nos",
+        unit: item.uom_code || "Nos",
         hsn: item.hsn_code || "3926",
         purchase: Number(item.purchase_price) || 0,
         selling: Number(item.selling_price) || 0,
@@ -433,7 +444,7 @@ export function NewPurchaseOrder() {
         supplierId: String(item.primary_supplier || ""),
         supplier: item.primary_supplier_name || "—",
         leadDays: 7,
-        location: "Kalamassery Main",
+        location: "Main",
       }));
       setCatalogItems(mappedItems);
       if (mappedItems.length > 0) {
@@ -451,7 +462,7 @@ export function NewPurchaseOrder() {
   }, []);
 
   const [savingMode, setSavingMode] = useState<"Draft" | "Sent" | null>(null);
-  const [deliverTo, setDeliverTo] = useState("Kalamassery Main");
+  const [deliverTo, setDeliverTo] = useState("");
 
   const sup = suppliersList.find((s) => String(s.id) === String(supplierId)) ?? suppliersList[0];
 
@@ -532,29 +543,75 @@ export function NewPurchaseOrder() {
       } />
       <Panel title="Order details">
         <div className="grid gap-4 md:grid-cols-4">
-          <Field label="Supplier" required>
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
+              <button type="button" onClick={() => setSupQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add supplier</button>
+            </div>
             {suppliersList.length > 0 ? (
               <Select value={supplierId} onValueChange={setSupplierId}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>{suppliersList.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
               </Select>
             ) : (
-              <div className="text-xs text-muted-foreground py-2">Loading suppliers...</div>
+              <div className="text-xs text-muted-foreground py-2">No suppliers yet. Click + Add supplier.</div>
             )}
-          </Field>
+          </div>
           <Field label="Order date" required><Input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} /></Field>
           <Field label="Expected delivery"><Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} /></Field>
-          <Field label="Deliver to"><Select value={deliverTo} onValueChange={setDeliverTo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["Kalamassery Main", "Kozhikode Depot", "Thrissur Branch"].map((w) => <SelectItem key={w} value={w}>{w}</SelectItem>)}</SelectContent></Select></Field>
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground/80">Deliver to</span>
+              <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add warehouse</button>
+            </div>
+            <Select value={deliverTo} onValueChange={setDeliverTo}>
+              <SelectTrigger><SelectValue placeholder="Select warehouse" /></SelectTrigger>
+              <SelectContent>
+                {branchesList.map((b) => <SelectItem key={b.id} value={b.name}>{b.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
         {sup ? <p className="mt-3 text-xs text-muted-foreground">{sup.city} · GSTIN {sup.gstin} · {sup.terms}</p> : null}
       </Panel>
-      <Panel title="Products" bodyClassName="p-0">
+      <Panel
+        title="Products"
+        bodyClassName="p-0"
+        actions={<Button type="button" variant="outline" size="sm" onClick={() => setProdQuickOpen(true)}><Plus className="size-3.5" /> New product</Button>}
+      >
         <LineEditor lines={lines} onChange={setLines} catalog={catalogItems.length ? catalogItems : buyable} />
       </Panel>
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Notes"><Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} /></Panel>
         <AttachmentPanel items={[]} title="Attachments" />
       </div>
+      <QuickCreateSupplierDialog
+        open={supQuickOpen}
+        onOpenChange={setSupQuickOpen}
+        onCreated={(s) => {
+          const mapped = { id: String(s.id), code: s.code, name: s.name, email: s.email || "", city: s.city || "—", gstin: s.gstin || "—", terms: s.payment_terms || "Net 30", status: s.status || "Active" };
+          setSuppliersList((prev) => [mapped, ...prev]);
+          setSupplierId(mapped.id);
+        }}
+      />
+      <QuickCreateBranchDialog
+        open={branchQuickOpen}
+        onOpenChange={setBranchQuickOpen}
+        onCreated={(b) => {
+          setBranchesList((prev) => [...prev, b]);
+          if (b?.name) setDeliverTo(b.name);
+        }}
+      />
+      <QuickCreateProductDialog
+        open={prodQuickOpen}
+        onOpenChange={setProdQuickOpen}
+        defaultType="Raw Material"
+        onCreated={(item) => {
+          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: Number(item.default_tax_rate) || 18, stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
+          setCatalogItems((prev) => [...prev, mapped]);
+          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: mapped.tax || 18 }]);
+        }}
+      />
     </>
   );
 }
@@ -918,6 +975,11 @@ export function NewBill() {
   const [step, setStep] = useState(0);
   const [paid, setPaid] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [supQuickOpen, setSupQuickOpen] = useState(false);
+  const [prodQuickOpen, setProdQuickOpen] = useState(false);
+  const [branchQuickOpen, setBranchQuickOpen] = useState(false);
+  const [billFiles, setBillFiles] = useState<File[]>([]);
+  const billFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     Promise.all([
@@ -1049,6 +1111,20 @@ export function NewBill() {
       }
 
       const res = await api.post<any>("/purchases/bills/", payload);
+      if (billFiles.length) {
+        for (const f of billFiles) {
+          const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+          const fileType = ext === "pdf" ? "PDF" : ["jpg", "jpeg", "png", "webp"].includes(ext) ? "Image" : "PDF";
+          const fd = new FormData();
+          fd.append("file", f);
+          fd.append("name", f.name);
+          fd.append("type", fileType);
+          fd.append("category", "Purchase Bill");
+          fd.append("record", res?.code || billNo.trim());
+          fd.append("related", sup?.name || billNo.trim());
+          await api.post("/documents/", fd).catch(() => {});
+        }
+      }
       toast.success(`Purchase bill ${res?.code || ""} created successfully`);
       nav({ to: "/purchase/$section", params: { section: "bills" } });
     } catch (err: any) {
@@ -1084,7 +1160,11 @@ export function NewBill() {
       <Steps steps={billSteps} current={step} />
       <Panel title="Supplier & bill">
         <div className="grid gap-4 md:grid-cols-5">
-          <Field label="Supplier" required>
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
+              {step === 0 ? <button type="button" onClick={() => setSupQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
+            </div>
             <Select value={supplierId} onValueChange={setSupplierId} disabled={step > 0}>
               <SelectTrigger><SelectValue placeholder="Select supplier" /></SelectTrigger>
               <SelectContent>
@@ -1093,8 +1173,12 @@ export function NewBill() {
                 ))}
               </SelectContent>
             </Select>
-          </Field>
-          <Field label="Branch / Warehouse" required={branchesList.length > 1}>
+          </div>
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground/80">Branch / Warehouse</span>
+              {step === 0 ? <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
+            </div>
             <Select value={branchId} onValueChange={setBranchId} disabled={step > 0 || branchesList.length === 0}>
               <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
               <SelectContent>
@@ -1103,7 +1187,7 @@ export function NewBill() {
                 ))}
               </SelectContent>
             </Select>
-          </Field>
+          </div>
           <Field label="Supplier bill number" required>
             <Input value={billNo} onChange={(e) => setBillNo(e.target.value)} disabled={step > 0} />
           </Field>
@@ -1123,7 +1207,12 @@ export function NewBill() {
           </div>
         ) : null}
       </Panel>
-      <Panel title="Products" bodyClassName="p-0">
+      <Panel
+        title="Products & purchased quantities"
+        description="Edit Qty, Rate, Discount, and GST% for each purchased item."
+        bodyClassName="p-0"
+        actions={step === 0 ? <Button type="button" variant="outline" size="sm" onClick={() => setProdQuickOpen(true)}><Plus className="size-3.5" /> New product</Button> : undefined}
+      >
         <LineEditor lines={lines} onChange={setLines} catalog={catalogItems.length ? catalogItems : buyable} readOnly={step > 0} />
       </Panel>
       <div className="grid gap-4 lg:grid-cols-2">
@@ -1142,7 +1231,39 @@ export function NewBill() {
             Balance payable: <span className="font-semibold tabular">{inr(Math.max(0, t.total - paid))}</span>
           </p>
         </Panel>
-        <AttachmentPanel items={[]} title="Bill images & PDFs" />
+        <Panel
+          title="Bill images & PDFs"
+          actions={
+            <>
+              <input
+                ref={billFileRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files?.length) setBillFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
+                  if (billFileRef.current) billFileRef.current.value = "";
+                }}
+              />
+              <Button type="button" size="sm" variant="outline" onClick={() => billFileRef.current?.click()}>
+                <Upload className="size-4 mr-1.5" /> Upload bill copy
+              </Button>
+            </>
+          }
+        >
+          {billFiles.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Attach vendor invoice image or PDF copy; saved with the bill.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {billFiles.map((f, idx) => (
+                <div key={`${f.name}-${idx}`} className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs">
+                  <span className="max-w-44 truncate font-medium">{f.name}</span>
+                  <button type="button" className="text-destructive hover:underline" onClick={() => setBillFiles((prev) => prev.filter((_, k) => k !== idx))}>Remove</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 shadow-[var(--shadow-card)]">
         <p className="text-sm text-muted-foreground">
@@ -1177,6 +1298,33 @@ export function NewBill() {
           ) : null}
         </div>
       </div>
+      <QuickCreateSupplierDialog
+        open={supQuickOpen}
+        onOpenChange={setSupQuickOpen}
+        onCreated={(s) => {
+          const mapped = { id: String(s.id), backendId: s.id, code: s.code, name: s.name, city: s.city || "Kerala", gstin: s.gstin || "—", terms: s.payment_terms || "Net 30", status: s.status || "Active" };
+          setSuppliersList((prev) => [mapped, ...prev]);
+          setSupplierId(mapped.id);
+        }}
+      />
+      <QuickCreateBranchDialog
+        open={branchQuickOpen}
+        onOpenChange={setBranchQuickOpen}
+        onCreated={(b) => {
+          setBranchesList((prev) => [...prev, b]);
+          if (b?.id) setBranchId(String(b.id));
+        }}
+      />
+      <QuickCreateProductDialog
+        open={prodQuickOpen}
+        onOpenChange={setProdQuickOpen}
+        defaultType="Raw Material"
+        onCreated={(item) => {
+          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: Number(item.default_tax_rate) || 18, stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
+          setCatalogItems((prev) => [...prev, mapped]);
+          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: mapped.tax || 18 }]);
+        }}
+      />
     </>
   );
 }
@@ -1198,7 +1346,7 @@ export function AiDocuments() {
   const [file, setFile] = useState<{ name: string; size: string; type: string; raw?: File } | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(true);
   const [reject, setReject] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [documentId, setDocumentId] = useState<number | null>(null);
@@ -2436,6 +2584,7 @@ export function PurchaseReturns() {
 
 export function SupplierPayments() {
   const [bills, setBills] = useState<any[]>([]);
+  const [bankNames, setBankNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [voidTarget, setVoidTarget] = useState<{ backendId: number; bill: string; supplier: string; amount: number } | null>(null);
@@ -2445,10 +2594,15 @@ export function SupplierPayments() {
   const fetchPaymentsData = () => {
     setLoading(true);
     setError(null);
-    api.get<any>("/purchases/bills/?page_size=100")
-      .then((res) => {
+    Promise.all([
+      api.get<any>("/purchases/bills/?page_size=100"),
+      api.get<any>("/finance/bank-accounts/?page_size=100").catch(() => []),
+    ])
+      .then(([res, banksRes]) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         setBills(list);
+        const bList = Array.isArray(banksRes) ? banksRes : (banksRes?.results ?? []);
+        setBankNames(bList.map((b: any) => b.bank_name || b.name).filter(Boolean));
       })
       .catch((err: any) => {
         console.error("Backend purchase bills fetch error:", err);
@@ -2655,8 +2809,8 @@ export function SupplierPayments() {
                 },
                 {
                   label: "Paid from",
-                  value: p?.account || "Federal Bank",
-                  options: ["Federal Bank", "State Bank of India", "HDFC Bank"],
+                  value: p?.account || bankNames[0] || "Cash / Bank",
+                  options: bankNames.length ? [...bankNames, "Cash"] : ["Federal Bank", "Cash"],
                 },
                 {
                   label: "Reference",

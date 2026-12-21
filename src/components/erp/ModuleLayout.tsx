@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { Download, FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { NoAccess, PermModuleProvider, moduleForBase, useCan, useCurrentRole } from "@/lib/access";
-import { downloadAuthedFile, downloadTabularExport, extractTableFromDom, type TabularExportPayload } from "@/lib/download";
+import { applyPrintPageSize, downloadAuthedFile, downloadTabularExport, extractTableFromDom, type PaperSize, type TabularExportPayload } from "@/lib/download";
 import type { PermAction } from "@/data/admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,22 +33,41 @@ export function ModuleLayout({ title, base, sections }: { title: string; base: M
   const active = sections.find((s) => s.slug === slug || s.aliases?.includes(slug)) ?? sections[0] ?? fallbackSection;
   const isCurrentPermitted = canAccessSection(active);
   const groups = Array.from(new Set(visibleSections.map((s) => s.group)));
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const toggleGroup = (g: string) => setCollapsed((prev) => ({ ...prev, [g]: !prev[g] }));
 
   return (
     <AppShell title={title} breadcrumbs={[title, active?.label || title]}>
       <div className="flex flex-col gap-5 2xl:flex-row">
         <nav aria-label={`${title} sections`} className="min-w-0 2xl:w-52 2xl:shrink-0 print:hidden">
-          <div className="flex gap-1 overflow-x-auto pb-1 2xl:sticky 2xl:top-20 2xl:flex-col 2xl:gap-4 2xl:overflow-visible">
-            {groups.map((g) => (
-              <div key={g} className="flex gap-1 2xl:flex-col">
-                <p className="hidden px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground 2xl:block">{g}</p>
-                {visibleSections.filter((s) => s.group === g).map((s) => (
-                  <SectionLink key={s.slug} base={base} slug={s.slug} active={s.slug === active.slug}>
-                    {s.label}
-                  </SectionLink>
-                ))}
-              </div>
-            ))}
+          <div className="flex gap-1 overflow-x-auto pb-1 2xl:sticky 2xl:top-20 2xl:flex-col 2xl:gap-3 2xl:overflow-visible">
+            {groups.map((g) => {
+              const items = visibleSections.filter((s) => s.group === g);
+              const isOpen = !collapsed[g] || items.some((s) => s.slug === active.slug);
+              return (
+                <div key={g} className="flex items-center gap-1 2xl:flex-col 2xl:items-stretch">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(g)}
+                    className="hidden 2xl:flex items-center justify-between rounded-md px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+                  >
+                    <span className="flex items-center gap-1">
+                      {isOpen ? <ChevronDown className="size-3.5 text-primary" /> : <ChevronRight className="size-3.5" />}
+                      {g}
+                    </span>
+                    <span className="text-[10px] font-normal opacity-70">{items.length}</span>
+                  </button>
+                  <span className="2xl:hidden inline-flex items-center gap-0.5 px-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+                    {g} <ChevronRight className="size-3" />
+                  </span>
+                  {isOpen && items.map((s) => (
+                    <SectionLink key={s.slug} base={base} slug={s.slug} active={s.slug === active.slug}>
+                      {s.label}
+                    </SectionLink>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         </nav>
         <div className="min-w-0 flex-1 space-y-5">
@@ -144,6 +163,7 @@ export function ExportButtons({
   moduleName?: string | undefined;
 }) {
   const canExport = useCan("Export");
+  const [paper, setPaper] = useState<PaperSize>("A4");
   if (!canExport) return <Button variant="outline" size="sm" disabled title="Your role cannot export from this module"><Download className="size-4" /> Export locked</Button>;
 
   const runExport = async (fmt: "csv" | "xlsx" | "pdf") => {
@@ -152,9 +172,9 @@ export function ExportButtons({
     if (exportEndpoint) {
       const sep = exportEndpoint.includes("?") ? "&" : "?";
       await downloadAuthedFile(
-        `${exportEndpoint}${sep}format=${fmt}`,
+        `${exportEndpoint}${sep}format=${fmt}&paper=${paper.toLowerCase()}`,
         `${stem}_${stamp}.${fmt}`,
-        `Exporting ${fmt.toUpperCase()}...`,
+        `Exporting ${fmt.toUpperCase()} (${paper})...`,
       );
       return;
     }
@@ -165,6 +185,7 @@ export function ExportButtons({
         module: moduleName || structured.module || "Reports",
         ...structured,
         format: fmt,
+        paper,
         filename: structured.filename || `${stem}_${stamp}`,
       });
       return;
@@ -179,6 +200,7 @@ export function ExportButtons({
     await downloadTabularExport({
       module: moduleName || "Reports",
       format: fmt,
+      paper,
       title: pageHeading,
       headers: dom.headers,
       rows: dom.rows,
@@ -188,17 +210,41 @@ export function ExportButtons({
 
   return (
     <>
+      <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs" role="group" aria-label="Paper size">
+        {(["A4", "A5"] as PaperSize[]).map((sz) => (
+          <button
+            key={sz}
+            type="button"
+            onClick={() => setPaper(sz)}
+            className={cn(
+              "rounded px-2 py-1 font-medium transition-colors",
+              paper === sz ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {sz}
+          </button>
+        ))}
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm"><Download className="size-4" /> Export</Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={() => void runExport("pdf")}><FileText className="size-4" /> Download PDF</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void runExport("pdf")}><FileText className="size-4" /> Download PDF ({paper})</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void runExport("xlsx")}><FileSpreadsheet className="size-4" /> Excel (.xlsx)</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void runExport("csv")}><FileText className="size-4" /> CSV (.csv)</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          applyPrintPageSize(paper);
+          window.print();
+        }}
+      >
+        <Printer className="size-4" /> Print ({paper})
+      </Button>
     </>
   );
 }

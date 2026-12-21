@@ -13,10 +13,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
 import { lineAmount, lineTax, type Invoice } from "@/data/sales";
-import { api, salesApi } from "@/lib/api";
-import { downloadAuthedFile } from "@/lib/download";
+import { api, salesApi, settingsApi } from "@/lib/api";
+import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { companyConfig as company } from "@/config/company";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet } from "./shared";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
@@ -400,6 +402,56 @@ export function SalesInvoices() {
 export function NewInvoice() {
   const nav = useNavigate();
   const { nonGstMode } = useNonGstMode();
+  const [quotesList, setQuotesList] = useState<any[]>([]);
+  const [selectedQuoteId, setSelectedQuoteId] = useState<string>("");
+  const [loadedQuote, setLoadedQuote] = useState<any | null>(null);
+
+  useEffect(() => {
+    api.get<any>("/sales/quotations/?page_size=100")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setQuotesList(list.filter((q: any) => ["Draft", "Sent", "Accepted"].includes(q.status)));
+      })
+      .catch(() => {});
+
+    const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    const fromUrl = params.get("quotation") || (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("pending_quote_convert") : null);
+    if (fromUrl) {
+      if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("pending_quote_convert");
+      setSelectedQuoteId(fromUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedQuoteId) {
+      setLoadedQuote(null);
+      return;
+    }
+    api.get<any>(`/sales/quotations/${selectedQuoteId}/`)
+      .then((q) => setLoadedQuote(q))
+      .catch(() => setLoadedQuote(null));
+  }, [selectedQuoteId]);
+
+  const initialFromQuote = loadedQuote ? {
+    quoteId: loadedQuote.id,
+    quoteCode: loadedQuote.code,
+    convertFromQuote: true,
+    customerId: String(loadedQuote.customer),
+    notes: loadedQuote.notes || "",
+    terms: loadedQuote.terms || "",
+    lines: (loadedQuote.lines || []).map((l: any) => ({
+      code: l.item_code || "",
+      name: l.item_name || l.description || "Item",
+      description: l.description || "",
+      qty: Number(l.quantity) || 1,
+      unit: l.uom_code || "Nos",
+      rate: Number(l.unit_price) || 0,
+      defaultRate: Number(l.unit_price) || 0,
+      discount: Number(l.discount_percentage) || 0,
+      tax: Number(l.tax_rate) || 18,
+    })),
+  } : undefined;
+
   return (
     <>
       <SectionHeader
@@ -407,10 +459,31 @@ export function NewInvoice() {
         description={
           nonGstMode
             ? "Creates a Non-GST bill (NG-####) with zero tax. Hidden from Normal Mode GST reports."
-            : "Default prices are filled in automatically; users with price-override permission can change the selling price."
+            : "Create an invoice directly, or load an existing quotation to edit quantities/rates before billing."
+        }
+        actions={
+          !nonGstMode && quotesList.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Load Quotation:</span>
+              <Select value={selectedQuoteId || "none"} onValueChange={(v) => setSelectedQuoteId(v === "none" ? "" : v)}>
+                <SelectTrigger className="h-8 w-64 text-xs"><SelectValue placeholder="Blank invoice" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Blank invoice (no quotation)</SelectItem>
+                  {quotesList.map((q) => (
+                    <SelectItem key={q.id} value={String(q.id)}>{q.code} — {q.customer_name} ({q.status})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null
         }
       />
-      <DocumentEditor mode="invoice" onSaved={() => nav({ to: "/sales/$section", params: { section: "invoices" } })} />
+      <DocumentEditor
+        key={loadedQuote ? `quote-${loadedQuote.id}` : "blank-invoice"}
+        mode="invoice"
+        initial={initialFromQuote}
+        onSaved={() => nav({ to: "/sales/$section", params: { section: "invoices" } })}
+      />
     </>
   );
 }
@@ -1122,13 +1195,28 @@ export function InvoiceDetail({ id }: { id: string }) {
   const [payMode, setPayMode] = useState("NEFT");
   const [payRef, setPayRef] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [paperSize, setPaperSize] = useState<PaperSize>("A4");
+  const [showPrevBalance, setShowPrevBalance] = useState<boolean>(true);
+  const [bizSettings, setBizSettings] = useState<Record<string, any>>({});
 
   const loadInvoice = () => {
     setLoading(true);
+    settingsApi.getSection("business")
+      .then((b) => {
+        if (b && typeof b === "object") {
+          setBizSettings(b);
+          if (b["default_paper_size"] === "A5") setPaperSize("A5");
+        }
+      })
+      .catch(() => {});
+
     api.get<any>(`/sales/invoices/${id}/`)
       .then((res) => {
         setInv(res);
         setPayAmount(String(res.balance_amount || ""));
+        if (typeof res.show_previous_balance === "boolean") {
+          setShowPrevBalance(res.show_previous_balance);
+        }
       })
       .catch(() => {
         api.get<any>(`/sales/invoices/?q=${id}`)
@@ -1138,6 +1226,9 @@ export function InvoiceDetail({ id }: { id: string }) {
             if (found) {
               setInv(found);
               setPayAmount(String(found.balance_amount || ""));
+              if (typeof found.show_previous_balance === "boolean") {
+                setShowPrevBalance(found.show_previous_balance);
+              }
             } else {
               setInv(null);
             }
@@ -1212,7 +1303,23 @@ export function InvoiceDetail({ id }: { id: string }) {
           <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold sm:text-2xl">{inv.code} <StatusBadge status={inv.status} /></h1>
           <p className="text-sm text-muted-foreground">{inv.customer_name} · {inv.invoice_date}</p>
         </div>
-        <div className="flex flex-wrap gap-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <label className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs">
+            <span className="text-muted-foreground">Prev Bal</span>
+            <Switch checked={showPrevBalance} onCheckedChange={setShowPrevBalance} aria-label="Show previous balance" />
+          </label>
+          <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+            {(["A4", "A5"] as PaperSize[]).map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setPaperSize(sz)}
+                className={paperSize === sz ? "rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground" : "rounded px-2 py-0.5 text-muted-foreground"}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -1222,9 +1329,28 @@ export function InvoiceDetail({ id }: { id: string }) {
                 number: inv.code,
                 date: inv.invoice_date,
                 partyName: inv.customer_name || "Customer",
+                partyAddress: inv.customer_address || "",
+                partyPhone: inv.customer_phone || "",
                 partyGstin: inv.customer_gstin || "",
+                shipToAddress: inv.ship_to_address || inv.customer_address || "",
                 lines,
                 received,
+                paper: paperSize,
+                showPreviousBalance: showPrevBalance,
+                previousBalance: Number(inv.previous_balance_snapshot || 0),
+                paymentMode: inv.payment_mode || "",
+                transportDetails: {
+                  orderSource: inv.order_source || "",
+                  deliveryMode: inv.delivery_mode || "",
+                  transportName: inv.transport_name || inv.transporter_name || "",
+                  deliveryPerson: inv.delivery_person || "",
+                  deliveryPersonPhone: inv.delivery_person_phone || "",
+                  vehicleNumber: inv.vehicle_number || "",
+                  deliveryLocation: inv.delivery_location || "",
+                  trackingRef: inv.tracking_ref || "",
+                  extraField5: inv.extra_field_5 || "",
+                },
+                bizSettings,
                 extraMeta: [
                   ["Status", String(inv.status || "")],
                   ["Due Date", String(inv.due_date || "-")],
@@ -1233,16 +1359,20 @@ export function InvoiceDetail({ id }: { id: string }) {
               })
             }
           >
-            <Printer className="size-4" /> Print
+            <Printer className="size-4" /> Print ({paperSize})
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() =>
-              void downloadAuthedFile(`/sales/invoices/${inv.id}/pdf/`, `${inv.code}.pdf`, `Downloading ${inv.code} PDF...`)
+              void downloadAuthedFile(
+                `/sales/invoices/${inv.id}/pdf/?paper=${paperSize.toLowerCase()}&show_previous_balance=${showPrevBalance}`,
+                `${inv.code}_${paperSize}.pdf`,
+                `Downloading ${inv.code} (${paperSize}) PDF...`,
+              )
             }
           >
-            <Download className="size-4" /> Download PDF
+            <Download className="size-4" /> PDF ({paperSize})
           </Button>
           <Button
             variant="outline"
@@ -1296,13 +1426,38 @@ export function InvoiceDetail({ id }: { id: string }) {
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
           <DocumentSheet
-            title="TAX INVOICE"
+            title={inv.is_non_gst ? "INVOICE" : "TAX INVOICE"}
             number={inv.code}
             date={inv.invoice_date}
             customerId={String(inv.customer)}
+            customerInfo={{
+              name: inv.customer_name || "Customer",
+              address: inv.customer_address || inv.customer_city || "",
+              phone: inv.customer_phone || "",
+              gstin: inv.customer_gstin || null,
+            }}
             lines={lines}
             received={received}
-            extra={<div className="sm:text-right"><p className="text-xs text-muted-foreground">Invoice information</p><p>Due {inv.due_date}</p><p>PO: {inv.customer_po_ref || "—"}</p><p>Salesperson: {inv.salesperson || "Sales Team"}</p></div>}
+            shipToAddress={inv.ship_to_address || inv.customer_address || ""}
+            showPreviousBalance={showPrevBalance}
+            previousBalance={Number(inv.previous_balance_snapshot || 0)}
+            paymentMode={inv.payment_mode || ""}
+            transportDetails={{
+              orderSource: inv.order_source || "",
+              deliveryMode: inv.delivery_mode || "",
+              transportName: inv.transport_name || inv.transporter_name || "",
+              deliveryPerson: inv.delivery_person || "",
+              deliveryPersonPhone: inv.delivery_person_phone || "",
+              vehicleNumber: inv.vehicle_number || "",
+              deliveryLocation: inv.delivery_location || "",
+              trackingRef: inv.tracking_ref || "",
+              extraField5: inv.extra_field_5 || "",
+            }}
+            bizSettings={bizSettings}
+            extraMeta={[
+              ["Due Date", String(inv.due_date || "—")],
+              ["PO Ref", String(inv.customer_po_ref || "—")],
+            ]}
           />
           <Panel title="Tax breakup" bodyClassName="p-0">
             <Table><TableHeader><TableRow><TableHead>Rate</TableHead><TableHead className="text-right">Taxable</TableHead><TableHead className="text-right">{inter ? "IGST" : "CGST"}</TableHead>{inter ? null : <TableHead className="text-right">SGST</TableHead>}</TableRow></TableHeader>
