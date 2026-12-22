@@ -114,7 +114,7 @@ export function ReportToolbar({
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3 print:hidden">
       <Select value={period} onValueChange={setPeriod}>
-        <SelectTrigger className="h-9 w-40"><SelectValue /></SelectTrigger>
+        <SelectTrigger className="h-9 w-full sm:w-40"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="month">Sep 2026</SelectItem>
           <SelectItem value="quarter">Q2 (Jul–Sep)</SelectItem>
@@ -123,23 +123,23 @@ export function ReportToolbar({
         </SelectContent>
       </Select>
       {period === "custom" ? (
-        <>
-          <Input type="date" defaultValue="2026-09-01" className="h-9 w-40" aria-label="From date" />
-          <Input type="date" defaultValue="2026-09-27" className="h-9 w-40" aria-label="To date" />
-        </>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <Input type="date" defaultValue="2026-09-01" className="h-9 min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label="From date" />
+          <Input type="date" defaultValue="2026-09-27" className="h-9 min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label="To date" />
+        </div>
       ) : null}
       {accountOptions && onAccount ? (
         <Select value={account ?? ""} onValueChange={onAccount}>
-          <SelectTrigger className="h-9 w-60"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-9 w-full sm:w-60"><SelectValue /></SelectTrigger>
           <SelectContent>{accountOptions.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
         </Select>
       ) : null}
       {onSearch ? (
-        <div className="relative min-w-44 flex-1">
+        <div className="relative w-full min-w-0 sm:min-w-44 sm:flex-1">
           <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
           <Input onChange={(e) => onSearch(e.target.value)} placeholder="Search entries" className="h-9 pl-8" />
         </div>
-      ) : <div className="flex-1" />}
+      ) : <div className="hidden sm:block sm:flex-1" />}
       {extra}
       <ExportButtons
         exportEndpoint={exportEndpoint}
@@ -252,8 +252,8 @@ export function ExportButtons({
 export function SectionHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 className="text-xl font-semibold text-foreground sm:text-2xl">{title}</h1>
+      <div className="min-w-0">
+        <h1 className="break-words text-xl font-semibold text-foreground sm:text-2xl">{title}</h1>
         {description ? <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2 print:hidden">{actions}</div> : null}

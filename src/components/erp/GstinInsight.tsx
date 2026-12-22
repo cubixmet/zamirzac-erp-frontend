@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Globe, Loader2, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -18,6 +18,8 @@ export interface GstinInspectionResult {
   entity_type: string | null;
   is_same_state: boolean | null;
   company_state_code: string | null;
+  name?: string;
+  address?: string;
   api_configured: boolean;
   remote_attempted: boolean;
   remote_result?: {
@@ -46,21 +48,39 @@ export function GstinInsight({
   const [info, setInfo] = useState<GstinInspectionResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetchingRemote, setFetchingRemote] = useState(false);
+  const onDecodedRef = useRef(onDecoded);
+  const onRemoteRef = useRef(onRemoteFetched);
+  const autoAppliedRef = useRef<string>("");
+  onDecodedRef.current = onDecoded;
+  onRemoteRef.current = onRemoteFetched;
 
   useEffect(() => {
     if (clean.length < 2) {
       setInfo(null);
+      autoAppliedRef.current = "";
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
       setLoading(true);
+      const params: Record<string, string> = { gstin: clean };
+      if (clean.length === 15) {
+        params["remote"] = "auto";
+      }
       api
-        .get<GstinInspectionResult>("/parties/gstin-lookup/", { gstin: clean })
+        .get<GstinInspectionResult>("/parties/gstin-lookup/", params)
         .then((res) => {
           if (!cancelled && res) {
             setInfo(res);
-            onDecoded?.(res);
+            onDecodedRef.current?.(res);
+            if (clean.length === 15 && res.remote_result && autoAppliedRef.current !== clean) {
+              autoAppliedRef.current = clean;
+              onRemoteRef.current?.(res.remote_result, res);
+              const label = res.remote_result.trade_name || res.remote_result.legal_name;
+              if (label || res.remote_result.address) {
+                toast.success(`Auto-filled GST details${label ? `: ${label}` : ""}`);
+              }
+            }
           }
         })
         .catch(() => {
@@ -69,7 +89,7 @@ export function GstinInsight({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 220);
+    }, 240);
 
     return () => {
       cancelled = true;
@@ -92,8 +112,9 @@ export function GstinInsight({
       });
       setInfo(res);
       if (res.remote_result) {
-        onRemoteFetched?.(res.remote_result, res);
-        toast.success(`Fetched GST details for ${res.remote_result.legal_name || clean}`);
+        autoAppliedRef.current = clean;
+        onRemoteRef.current?.(res.remote_result, res);
+        toast.success(`Auto-filled details for ${res.remote_result.trade_name || res.remote_result.legal_name || clean}`);
       } else if (!res.api_configured) {
         toast.info("Offline GSTIN classification complete. Add GST_LOOKUP_API_URL & GST_LOOKUP_API_KEY in backend .env to enable live GST portal auto-fill.");
       } else if (res.remote_error) {

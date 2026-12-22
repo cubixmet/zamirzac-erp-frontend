@@ -547,12 +547,14 @@ function GstinFormInput({
   required,
   readOnly,
   disabled,
+  onAutoFill,
 }: {
   name: string;
   defaultValue?: string | number | undefined;
   required: boolean;
   readOnly?: boolean | undefined;
   disabled?: boolean | undefined;
+  onAutoFill: (remote: { legal_name?: string; trade_name?: string; address?: string; city?: string }) => void;
 }) {
   const [val, setVal] = useState(defaultValue ? String(defaultValue) : "");
   return (
@@ -568,15 +570,35 @@ function GstinFormInput({
         disabled={disabled}
         className="h-9 uppercase font-mono"
       />
-      <GstinInsight gstin={val} />
+      <GstinInsight gstin={val} onRemoteFetched={(remote) => onAutoFill(remote)} />
     </div>
   );
 }
 
 /** Declarative form fields. The first field is required unless `required: false`; set `required` on others as needed. */
 export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; required?: boolean; readOnly?: boolean; disabled?: boolean; min?: number; step?: string | number }[] }) {
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  const handleGstinAutoFill = (remote: { legal_name?: string; trade_name?: string; address?: string; city?: string }) => {
+    const root = gridRef.current;
+    if (!root) return;
+    const setIfBlank = (fieldNames: string[], value?: string) => {
+      if (!value || !value.trim()) return;
+      for (const fname of fieldNames) {
+        const el = root.querySelector<HTMLInputElement>(`input[name="${fname}"]`);
+        if (el && !el.value.trim()) {
+          el.value = value.trim();
+        }
+      }
+    };
+    const partyName = remote.trade_name || remote.legal_name;
+    setIfBlank(["Customer name", "Supplier name", "Company name", "Name"], partyName);
+    setIfBlank(["Address"], remote.address);
+    setIfBlank(["City"], remote.city);
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div ref={gridRef} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {fields.map((f, i) => {
         const req = f.required ?? (i === 0 && !f.options && !f.readOnly && !f.disabled);
         const isGstin = !f.options && f.label.trim().toUpperCase() === "GSTIN";
@@ -598,6 +620,7 @@ export function FormGrid({ fields }: { fields: { label: string; value?: string |
                 required={req}
                 readOnly={f.readOnly}
                 disabled={f.disabled}
+                onAutoFill={handleGstinAutoFill}
               />
             ) : (
               <Input

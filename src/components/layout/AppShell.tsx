@@ -46,16 +46,22 @@ function SidebarContent({
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const activeTo = activeNavPath(pathname);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [hydrated, setHydrated] = useState(false);
   const role = useCurrentRole();
 
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
   const filteredNavGroups = useMemo(() => {
+    if (!hydrated) return [];
     return navGroups
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => canAccessModule(role, item.to)),
       }))
       .filter((group) => group.items.length > 0);
-  }, [role]);
+  }, [hydrated, role]);
 
   return (
     <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-4" suppressHydrationWarning>
@@ -136,7 +142,7 @@ function NotificationBell() {
           {unread.length ? <span className="absolute right-1 top-1 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground">{unread.length}</span> : null}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="w-[min(20rem,calc(100vw-1rem))] sm:w-80">
         <DropdownMenuLabel className="flex items-center justify-between">Notifications <span className="text-xs font-normal text-muted-foreground">{unread.length} unread</span></DropdownMenuLabel>
         <DropdownMenuSeparator />
         {(unread.length ? unread : list).slice(0, 5).map((n) => {
@@ -188,6 +194,7 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [exitingNonGst, setExitingNonGst] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const role = useCurrentRole();
   const { nonGstMode } = useNonGstMode();
 
@@ -210,6 +217,7 @@ export function AppShell({
   };
 
   useEffect(() => {
+    setHydrated(true);
     if (typeof window !== "undefined") {
       const token = getAccessToken();
       const refresh = getRefreshToken();
@@ -232,8 +240,8 @@ export function AppShell({
     return () => window.removeEventListener("zs_auth_changed", syncUser);
   }, [navigate]);
 
-  // Zero-flash render blocker: never paint protected ERP layout if unauthenticated
-  if (typeof window !== "undefined") {
+  // Zero-flash render blocker: never paint protected ERP layout if unauthenticated after client mount
+  if (hydrated && typeof window !== "undefined") {
     const token = getAccessToken();
     const refresh = getRefreshToken();
     if (!token && !refresh) {
@@ -243,7 +251,7 @@ export function AppShell({
 
   return (
     <TooltipProvider delayDuration={100}>
-      <div className="flex min-h-screen bg-surface">
+      <div className="flex min-h-screen overflow-x-clip bg-surface">
         {/* Desktop sidebar */}
         <aside
           className={cn(
@@ -293,7 +301,7 @@ export function AppShell({
           </div>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0 print:pb-0">
+        <div className="flex min-w-0 flex-1 flex-col pb-20 md:pb-0 print:pb-0">
           <header
             className={cn(
               "sticky top-0 z-40 border-b bg-background/95 backdrop-blur print:hidden",
@@ -323,16 +331,16 @@ export function AppShell({
 
               <div className="ml-auto flex items-center gap-2">
                 {nonGstMode ? (
-                  <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1">
-                    <Badge className="bg-amber-600 text-white hover:bg-amber-600">Non-GST Mode</Badge>
+                  <div className="flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 sm:gap-2 sm:px-2">
+                    <Badge className="hidden bg-amber-600 text-white hover:bg-amber-600 sm:inline-flex">Non-GST Mode</Badge>
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 border-amber-600/40 text-amber-900 dark:text-amber-100"
+                      className="h-7 border-amber-600/40 px-2 text-xs text-amber-900 dark:text-amber-100"
                       disabled={exitingNonGst}
                       onClick={handleExitNonGst}
                     >
-                      {exitingNonGst ? "Switching…" : "Switch to Normal Mode"}
+                      {exitingNonGst ? "Switching…" : "Normal Mode"}
                     </Button>
                   </div>
                 ) : null}
@@ -367,7 +375,7 @@ export function AppShell({
                         <span className="hidden leading-tight sm:block">
                           <span className="block text-xs font-semibold" suppressHydrationWarning>{displayName}</span>
                           <span className="block text-[11px] text-muted-foreground" suppressHydrationWarning>
-                            {role.name}
+                            {hydrated ? role.name : "—"}
                           </span>
                         </span>
                         <ChevronDown className="size-3.5 text-muted-foreground" />
@@ -408,7 +416,7 @@ export function AppShell({
             <PwaBanners />
           </header>
 
-          <main className="mx-auto w-full max-w-[1600px] flex-1 space-y-6 px-4 py-6 sm:px-6">
+          <main className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 space-y-6 px-3 py-5 sm:px-6 sm:py-6">
             {children}
           </main>
 

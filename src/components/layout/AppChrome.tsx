@@ -14,6 +14,10 @@ type BIPEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ out
 /** Mobile bottom navigation — touch-friendly shortcuts to the most used mobile workflows. */
 export function MobileBottomNav({ onMore }: { onMore: () => void }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
   const unread = useNotifications().filter((n) => !n.read).length;
   const role = useCurrentRole();
   const allItems = [
@@ -22,24 +26,24 @@ export function MobileBottomNav({ onMore }: { onMore: () => void }) {
     { to: "/sales/invoices", label: "Sales", icon: ReceiptText, match: (p: string) => p.startsWith("/sales") || p.startsWith("/crm") },
     { to: "/notifications", label: "Alerts", icon: Bell, match: (p: string) => p.startsWith("/notifications"), badge: unread },
   ];
-  const items = allItems.filter((i) => canAccessModule(role, i.to));
+  const items = hydrated ? allItems.filter((i) => canAccessModule(role, i.to)) : [];
   return (
     <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
-      <ul className="grid h-16 grid-cols-5">
+      <ul className="grid h-16 grid-flow-col auto-cols-fr">
         {items.map((i) => {
           const active = i.match(path);
           return (
-            <li key={i.to}>
-              <AppLink href={i.to} className={cn("relative flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium", active ? "text-accent" : "text-muted-foreground")}>
-                <i.icon className="size-5" />
-                {i.label}
+            <li key={i.to} className="min-w-0">
+              <AppLink href={i.to} className={cn("relative flex h-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium sm:text-[11px]", active ? "text-accent" : "text-muted-foreground")}>
+                <i.icon className="size-5 shrink-0" />
+                <span className="max-w-full truncate">{i.label}</span>
                 {i.badge ? <span className="absolute right-[calc(50%-18px)] top-2 min-w-4 rounded-full bg-destructive px-1 text-center text-[10px] leading-4 text-destructive-foreground">{i.badge}</span> : null}
-                {active ? <span className="absolute inset-x-6 top-0 h-0.5 rounded-full bg-accent" /> : null}
+                {active ? <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-accent sm:inset-x-6" /> : null}
               </AppLink>
             </li>
           );
         })}
-        <li><button onClick={onMore} className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted-foreground"><Menu className="size-5" />More</button></li>
+        <li className="min-w-0"><button onClick={onMore} className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-muted-foreground sm:text-[11px]"><Menu className="size-5 shrink-0" /><span className="max-w-full truncate">More</span></button></li>
       </ul>
     </nav>
   );

@@ -234,23 +234,23 @@ function Dashboard() {
       {canViewFinance && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <ToggleGroup type="single" value={period} onValueChange={(v) => v && setPeriod(v as Period)} variant="outline" size="sm">
-              {(Object.keys(periodLabel) as Period[]).map((p) => <ToggleGroupItem key={p} value={p} className="px-3">{periodLabel[p]}</ToggleGroupItem>)}
+            <ToggleGroup type="single" value={period} onValueChange={(v) => v && setPeriod(v as Period)} variant="outline" size="sm" className="w-full flex-wrap justify-start sm:w-auto">
+              {(Object.keys(periodLabel) as Period[]).map((p) => <ToggleGroupItem key={p} value={p} className="px-2.5 sm:px-3">{periodLabel[p]}</ToggleGroupItem>)}
             </ToggleGroup>
             {period === "month_pick" ? (
               <Input
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-                className="h-8 w-44"
+                className="h-8 w-full sm:w-44"
                 aria-label="Select month"
               />
             ) : null}
             {period === "custom" ? (
-              <div className="flex items-center gap-2">
-                <Input type="date" value={fromDate} onChange={(e) => e.target.value && setFromDate(e.target.value)} className="h-8 w-38" aria-label="From date" />
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                <Input type="date" value={fromDate} onChange={(e) => e.target.value && setFromDate(e.target.value)} className="h-8 min-w-0 flex-1 sm:w-38 sm:flex-none" aria-label="From date" />
                 <span className="text-xs text-muted-foreground">to</span>
-                <Input type="date" value={toDate} onChange={(e) => e.target.value && setToDate(e.target.value)} className="h-8 w-38" aria-label="To date" />
+                <Input type="date" value={toDate} onChange={(e) => e.target.value && setToDate(e.target.value)} className="h-8 min-w-0 flex-1 sm:w-38 sm:flex-none" aria-label="To date" />
               </div>
             ) : null}
           </div>
@@ -458,7 +458,7 @@ function MobileQuickActions() {
     { href: "/attendance/appeals", label: `Approvals${pending ? ` (${pending})` : ""}`, icon: ClipboardCheck },
   ];
   return (
-    <div className="grid grid-cols-4 gap-2 md:hidden">
+    <div className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-4 md:hidden">
       {tiles.map((t) => (
         <AppLink key={t.href} href={t.href} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-lg border border-border bg-card p-2 text-center text-[11px] font-medium leading-tight active:bg-muted">
           <span className="flex size-9 items-center justify-center rounded-md bg-primary/10 text-primary"><t.icon className="size-5" /></span>

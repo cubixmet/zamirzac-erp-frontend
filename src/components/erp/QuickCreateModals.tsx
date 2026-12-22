@@ -477,6 +477,7 @@ export function QuickCreateProductDialog({
   const [purchasePrice, setPurchasePrice] = useState("0");
   const [sellingPrice, setSellingPrice] = useState("0");
   const [taxRate, setTaxRate] = useState("18");
+  const [hsnCode, setHsnCode] = useState("");
   const [minAlert, setMinAlert] = useState("10");
   const [openingStock, setOpeningStock] = useState("0");
   const [openingBranch, setOpeningBranch] = useState("");
@@ -522,6 +523,7 @@ export function QuickCreateProductDialog({
         fd.append("purchase_price", String(Number(purchasePrice) || 0));
         fd.append("selling_price", String(Number(sellingPrice) || 0));
         fd.append("default_tax_rate", String(Number(taxRate) || 18));
+        if (hsnCode.trim()) fd.append("hsn_code", hsnCode.trim().toUpperCase());
         fd.append("min_stock_alert", String(Number(minAlert) || 0));
         if (numOpening > 0) {
           fd.append("opening_stock", String(numOpening));
@@ -539,6 +541,7 @@ export function QuickCreateProductDialog({
           purchase_price: String(Number(purchasePrice) || 0),
           selling_price: String(Number(sellingPrice) || 0),
           default_tax_rate: Number(taxRate) || 18,
+          hsn_code: hsnCode.trim().toUpperCase(),
           min_stock_alert: Number(minAlert) || 0,
         };
         if (numOpening > 0) {
@@ -550,6 +553,7 @@ export function QuickCreateProductDialog({
       toast.success(`Item ${created?.code || code.trim().toUpperCase()} created`);
       setCode("");
       setName("");
+      setHsnCode("");
       setOpeningStock("0");
       setImageFile(null);
       onCreated(created);
@@ -628,6 +632,15 @@ export function QuickCreateProductDialog({
                   <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                   <SelectContent>{["0", "5", "12", "18", "28"].map((r) => <SelectItem key={r} value={r}>{r}%</SelectItem>)}</SelectContent>
                 </Select>
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">HSN / SAC Code</span>
+                <Input
+                  value={hsnCode}
+                  onChange={(e) => setHsnCode(e.target.value.toUpperCase())}
+                  placeholder={itemType === "Service" ? "e.g. 9989 (SAC)" : "e.g. 3926 (HSN)"}
+                  className="h-9 uppercase font-mono"
+                />
               </label>
               <label className="grid gap-1 text-sm">
                 <span className="text-xs font-medium text-foreground/80">Low-stock alert qty</span>

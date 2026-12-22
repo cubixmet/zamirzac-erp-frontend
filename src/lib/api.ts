@@ -159,6 +159,20 @@ export const clearSession = (): void => {
 // In-flight refresh promise to prevent duplicate refresh calls
 let refreshPromise: Promise<string | null> | null = null;
 
+const isTokenExpiringSoon = (token: string, skewSeconds = 15): boolean => {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2 || !parts[1] || typeof atob !== "function") return false;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    if (typeof payload.exp !== "number") return false;
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000;
+  } catch {
+    return false;
+  }
+};
+
 const refreshAccessToken = async (): Promise<string | null> => {
   const refresh = getRefreshToken();
   if (!refresh) {
@@ -244,14 +258,18 @@ async function performAuthedFetch(endpoint: string, options: RequestOptions = {}
   }
 
   if (!skipAuth) {
-    const token = getAccessToken();
+    let token = getAccessToken();
     const refresh = getRefreshToken();
     if (!token && !refresh) {
       throw new ApiError("You are not signed in. Please log in to continue.", 401);
     }
-    if (token) {
-      reqHeaders["Authorization"] = `Bearer ${token}`;
+    if ((!token || isTokenExpiringSoon(token)) && refresh) {
+      token = await refreshAccessToken();
     }
+    if (!token) {
+      throw new ApiError("You are not signed in. Please log in to continue.", 401);
+    }
+    reqHeaders["Authorization"] = `Bearer ${token}`;
   }
 
   let res = await fetch(url, {
@@ -519,11 +537,12 @@ export interface AttendancePunchPayload {
   branch_id?: number | null | undefined;
   employee_id?: number | null | undefined;
   selfie?: string | null | undefined;
+  action?: "auto" | "ot_in" | "ot_out" | undefined;
 }
 
 export interface AttendancePunchResponse {
   success: boolean;
-  action: "Check-in" | "Check-out";
+  action: "Check-in" | "Check-out" | "OT Check-in" | "OT Check-out";
   message: string;
   record: {
     id: number;
@@ -534,6 +553,10 @@ export interface AttendancePunchResponse {
     status: string;
     check_in: string;
     check_out: string;
+    auto_clocked_out?: boolean;
+    ot_check_in?: string;
+    ot_check_out?: string;
+    ot_hours?: string;
     hours_worked: string;
     location: string;
     selfie?: string;
@@ -555,6 +578,10 @@ export interface TodayAttendanceResponse {
     status: string;
     check_in: string;
     check_out: string;
+    auto_clocked_out?: boolean;
+    ot_check_in?: string;
+    ot_check_out?: string;
+    ot_hours?: string;
     hours_worked: string;
     location: string;
     selfie?: string;
@@ -575,6 +602,16 @@ export interface TodayAttendanceResponse {
     longitude: number;
     radius: number;
   } | null;
+  policy?: {
+    auto_checkout_enabled: boolean;
+    default_shift_end: string;
+    overtime_enabled: boolean;
+    overtime_grace_minutes: number;
+    clockin_mobile_only: boolean;
+  };
+  is_mobile_device?: boolean;
+  ot_eligible?: boolean;
+  ot_state?: "none" | "eligible" | "active" | "completed" | "expired";
   server_time: string;
 }
 

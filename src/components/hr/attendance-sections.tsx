@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Download, MapPin, Plus, Settings, Trash2, Upload, X } from "lucide-react";
+import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Clock, Download, MapPin, Monitor, Plus, Settings, Smartphone, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -257,6 +257,10 @@ export function AttendanceDashboard() {
           status: a.status as AttStatus,
           in: a.check_in || "—",
           out: a.check_out || "—",
+          autoClockedOut: Boolean(a.auto_clocked_out),
+          otCheckIn: a.ot_check_in || "",
+          otCheckOut: a.ot_check_out || "",
+          otHours: Number(a.ot_hours) || 0,
           hours: Number(a.hours_worked) || 0,
           location: a.location || "Calicut HQ",
           selfie: a.selfie || null,
@@ -427,6 +431,10 @@ export function DailyAttendance() {
           status: a.status as AttStatus,
           in: a.check_in || "—",
           out: a.check_out || "—",
+          autoClockedOut: Boolean(a.auto_clocked_out),
+          otCheckIn: a.ot_check_in || "",
+          otCheckOut: a.ot_check_out || "",
+          otHours: Number(a.ot_hours) || 0,
           hours: Number(a.hours_worked) || 0,
           location: a.location || "Calicut HQ",
           selfie: a.selfie || null,
@@ -525,8 +533,24 @@ export function DailyAttendance() {
             sort: (a) => a.in,
             render: (a) => <span className={cn("tabular", a.status === "Late" && "text-warning-foreground font-medium")}>{a.in}</span>,
           },
-          { key: "out", header: "Check-out", render: (a) => <span className="tabular">{a.out}</span> },
+          {
+            key: "out",
+            header: "Check-out",
+            render: (a) => (
+              <span className="tabular">
+                {a.out}
+                {a.autoClockedOut ? <span className="ml-1 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">Auto</span> : null}
+              </span>
+            ),
+          },
           { key: "h", header: "Hours", align: "right", sort: (a) => a.hours, render: (a) => (a.hours ? a.hours.toFixed(2) : <M>—</M>) },
+          {
+            key: "ot",
+            header: "Overtime",
+            align: "right",
+            className: "hidden lg:table-cell",
+            render: (a) => (a.otCheckIn ? <span className="tabular text-xs">{a.otCheckIn}–{a.otCheckOut || "…"} ({a.otHours.toFixed(2)}h)</span> : <M>—</M>),
+          },
           { key: "loc", header: "Location", render: (a) => <M>{a.location}</M> },
           { key: "st", header: "Status", sort: (a) => a.status, render: (a) => badge(a.status) },
         ]}
@@ -600,6 +624,10 @@ export function EmployeeAttendance() {
           status: a.status as AttStatus,
           in: a.check_in || "—",
           out: a.check_out || "—",
+          autoClockedOut: Boolean(a.auto_clocked_out),
+          otCheckIn: a.ot_check_in || "",
+          otCheckOut: a.ot_check_out || "",
+          otHours: Number(a.ot_hours) || 0,
           hours: Number(a.hours_worked) || 0,
           location: a.location || "Calicut HQ",
           selfie: a.selfie || null,
@@ -1378,6 +1406,14 @@ export function AttendancePolicySettings() {
     late_grace_minutes: 0,
     late_deduction_mode: "pro_rata",
     late_fixed_rate_per_minute: 5,
+    auto_checkout_enabled: true,
+    default_shift_end: "17:30",
+    overtime_enabled: true,
+    overtime_grace_minutes: 60,
+    overtime_rate_mode: "multiplier",
+    overtime_rate_multiplier: 1.5,
+    overtime_fixed_hourly_rate: 100,
+    clockin_mobile_only: false,
     sandwich_leave_enabled: true,
     sandwich_apply_weekly_off: true,
     sandwich_apply_holidays: true,
@@ -1487,6 +1523,116 @@ export function AttendancePolicySettings() {
                 })}
               </div>
             </div>
+          </div>
+        </Panel>
+
+        <Panel title="Shift auto clock-out & overtime grace window" description="Automatically close shifts at closing time and allow GPS-verified Overtime check-in within the grace gap">
+          <div className="space-y-4">
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Auto clock-out open shifts at shift end</span>
+              <Switch checked={policy.auto_checkout_enabled} onCheckedChange={(v) => setPolicy({ ...policy, auto_checkout_enabled: v })} />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80 flex items-center gap-1"><Clock className="size-3.5" /> Shift closing time (24h)</span>
+                <Input
+                  type="time"
+                  value={policy.default_shift_end}
+                  onChange={(e) => setPolicy({ ...policy, default_shift_end: e.target.value || "17:30" })}
+                  className="h-9"
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">OT start grace window (minutes)</span>
+                <Input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={policy.overtime_grace_minutes}
+                  onChange={(e) => setPolicy({ ...policy, overtime_grace_minutes: Number(e.target.value) || 60 })}
+                  className="h-9"
+                />
+              </label>
+            </div>
+            <label className="flex items-center justify-between rounded-md border border-border px-3 py-2.5 text-sm">
+              <span>Enable GPS-verified Overtime clock-in & Payroll OT pay</span>
+              <Switch checked={policy.overtime_enabled} onCheckedChange={(v) => setPolicy({ ...policy, overtime_enabled: v })} />
+            </label>
+            {policy.overtime_enabled ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 text-sm">
+                  <span className="text-xs font-medium text-foreground/80">Overtime pay formula</span>
+                  <Select value={policy.overtime_rate_mode} onValueChange={(v) => setPolicy({ ...policy, overtime_rate_mode: v })}>
+                    <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="multiplier">Hourly rate × Multiplier</SelectItem>
+                      <SelectItem value="fixed_hourly">Fixed ₹ per OT hour</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                {policy.overtime_rate_mode === "fixed_hourly" ? (
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-xs font-medium text-foreground/80">Fixed ₹ / OT hour</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={policy.overtime_fixed_hourly_rate}
+                      onChange={(e) => setPolicy({ ...policy, overtime_fixed_hourly_rate: Number(e.target.value) || 0 })}
+                      className="h-9"
+                    />
+                  </label>
+                ) : (
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-xs font-medium text-foreground/80">OT Multiplier (e.g. 1.5x)</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      step="0.25"
+                      value={policy.overtime_rate_multiplier}
+                      onChange={(e) => setPolicy({ ...policy, overtime_rate_multiplier: Number(e.target.value) || 1.5 })}
+                      className="h-9"
+                    />
+                  </label>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </Panel>
+
+        <Panel title="Clock-in device restriction" description="Control whether staff must clock in from a Mobile Phone (true GPS) or can use Desktop PCs">
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPolicy({ ...policy, clockin_mobile_only: true })}
+                className={cn(
+                  "flex items-center justify-center gap-2 rounded-md border px-3 py-3 text-sm font-medium transition-colors",
+                  policy.clockin_mobile_only
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-muted-foreground hover:bg-muted",
+                )}
+              >
+                <Smartphone className="size-4" /> Mobile Only
+              </button>
+              <button
+                type="button"
+                onClick={() => setPolicy({ ...policy, clockin_mobile_only: false })}
+                className={cn(
+                  "flex items-center justify-center gap-2 rounded-md border px-3 py-3 text-sm font-medium transition-colors",
+                  !policy.clockin_mobile_only
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-muted-foreground hover:bg-muted",
+                )}
+              >
+                <Monitor className="size-4" /> All Devices
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {policy.clockin_mobile_only
+                ? "Mobile Only active: Desktop & Laptop PCs are blocked from clocking in/out or starting Overtime on both UI and server."
+                : "All Devices active: Staff can punch attendance from Mobile Phones as well as Desktop/Laptop browsers."}
+            </p>
           </div>
         </Panel>
       </div>

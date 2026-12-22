@@ -3,12 +3,8 @@ import { getStoredUser, isNonGstMode, type AuthUser } from "@/lib/api";
 
 /** Reactive Non-GST Mode flag for header/profile/sales UI. */
 export function useNonGstMode() {
-  const [user, setUser] = useState<AuthUser | null>(() =>
-    typeof window === "undefined" ? null : getStoredUser(),
-  );
-  const [active, setActive] = useState(() =>
-    typeof window === "undefined" ? false : isNonGstMode(),
-  );
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [active, setActive] = useState(false);
 
   useEffect(() => {
     const sync = () => {

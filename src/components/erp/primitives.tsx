@@ -14,8 +14,8 @@ export function PageHeader({
 }) {
   return (
     <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 className="text-xl font-semibold text-foreground sm:text-2xl">{title}</h1>
+      <div className="min-w-0">
+        <h1 className="break-words text-xl font-semibold text-foreground sm:text-2xl">{title}</h1>
         {description ? (
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p>
         ) : null}
@@ -48,8 +48,8 @@ export function Panel({
       )}
     >
       {title ? (
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-          <div>
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:gap-3 sm:px-5">
+          <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">{title}</h2>
             {description ? (
               <p className="text-xs text-muted-foreground">{description}</p>

@@ -8,7 +8,7 @@ export type Supplier = { id: string; name: string; city: string; gstin: string; 
 export const suppliers: Supplier[] = [];
 
 export type ItemType = "Raw Material" | "Finished Good" | "Consumable" | "Service";
-export type Item = { code: string; name: string; category: string; type: ItemType; unit: string; purchase: number; sell: number; minSell: number; tax: number; min: number; max: number; stock: number; status: "Active" | "Inactive"; lastMovedDays: number; warehouse: string; salesQty: number; purchaseQty: number; productionQty: number; salesFreq: number; ageDays: number; expiry?: string; supplierId?: string };
+export type Item = { code: string; name: string; category: string; type: ItemType; unit: string; hsnCode?: string; purchase: number; sell: number; minSell: number; tax: number; min: number; max: number; stock: number; status: "Active" | "Inactive"; lastMovedDays: number; warehouse: string; salesQty: number; purchaseQty: number; productionQty: number; salesFreq: number; ageDays: number; expiry?: string; supplierId?: string };
 export const items: Item[] = [];
 
 export const stockStatus = (i: Item): "Out of stock" | "Low" | "Overstock" | "Dead" | "Healthy" | "—" =>

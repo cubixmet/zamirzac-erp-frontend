@@ -1,13 +1,28 @@
 // In-memory demo store so workflows (production completion, bill posting, adjustments) visibly change stock.
 // Resets on reload. Replace with API calls when the backend is connected.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { bills, items, movements, productionOrders, type Bill, type Item, type Movement, type ProductionOrder } from "./ops";
+import { api, getAccessToken, getStoredUser } from "@/lib/api";
 
 type State = { items: Item[]; movements: Movement[]; production: ProductionOrder[]; bills: Bill[] };
 let state: State = { items: [], movements: [], production: [], bills: [] };
 const subs = new Set<() => void>();
 const set = (fn: (s: State) => State) => { state = fn(state); subs.forEach((f) => f()); };
-export const useOps = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => state);
+
+let opsHydrated = false;
+let opsHydrating: Promise<void> | null = null;
+
+export const useOps = () => {
+  const snapshot = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => state);
+  useEffect(() => {
+    if (!opsHydrated && !opsHydrating) {
+      opsHydrating = hydrateOpsFromApi().finally(() => {
+        opsHydrating = null;
+      });
+    }
+  }, []);
+  return snapshot;
+};
 
 let seq = 1;
 const move = (s: State, code: string, qty: number, type: Movement["type"], ref: string, user: string): Movement | null => {
@@ -16,8 +31,6 @@ const move = (s: State, code: string, qty: number, type: Movement["type"], ref: 
   return { id: `MV-N${seq++}`, date: "27 Sep 2026", iso: "2026-09-27", code, type, qty, prev: it.stock, next: it.stock + qty, ref, user, warehouse: it.warehouse };
 };
 const applyStock = (list: Item[], changes: Record<string, number>) => list.map((i) => (changes[i.code] ? { ...i, stock: Math.round((i.stock + changes[i.code]!) * 1000) / 1000, lastMovedDays: 0 } : i));
-
-import { api, getAccessToken } from "@/lib/api";
 
 export const ops = {
   adjust(code: string, qty: number, reason: string, user: string) {
@@ -64,11 +77,19 @@ export async function hydrateOpsFromApi() {
   if (typeof window === "undefined") return;
   if (!getAccessToken()) return;
 
+  const user = getStoredUser();
+  const canView = (mod: string) =>
+    Boolean(user?.is_superuser || user?.role === "Administrator" || user?.matrix?.[mod]?.["View"]);
+  const allowItems = !user || canView("Inventory") || canView("Purchase") || canView("Manufacturing") || canView("Sales");
+  const allowBills = !user || canView("Purchase") || canView("Accounting");
+  const allowMfg = !user || canView("Manufacturing");
+
   try {
+    opsHydrated = true;
     const [itemsRes, billsRes, mfgRes] = await Promise.allSettled([
-      api.get<{ results: any[] }>("/catalog/items/"),
-      api.get<{ results: any[] }>("/purchases/bills/"),
-      api.get<{ results: any[] }>("/manufacturing/orders/"),
+      allowItems ? api.get<{ results: any[] }>("/catalog/items/") : Promise.resolve({ results: [] }),
+      allowBills ? api.get<{ results: any[] }>("/purchases/bills/") : Promise.resolve({ results: [] }),
+      allowMfg ? api.get<{ results: any[] }>("/manufacturing/orders/") : Promise.resolve({ results: [] }),
     ]);
 
     const rawItems = itemsRes.status === "fulfilled"
@@ -158,8 +179,10 @@ export async function hydrateOpsFromApi() {
 }
 
 if (typeof window !== "undefined") {
-  hydrateOpsFromApi();
   window.addEventListener("zs_auth_changed", () => {
-    hydrateOpsFromApi();
+    opsHydrated = false;
+    if (!getAccessToken()) {
+      set(() => ({ items: [], movements: [], production: [], bills: [] }));
+    }
   });
 }

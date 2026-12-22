@@ -11,7 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { logAudit } from "@/data/audit";
 import { dayOffset } from "@/data/finance";
 import { currentUser } from "@/lib/user";
-import { officesStore, selfHistoryStore, useStoreValue, type SelfRecord } from "@/data/self-attendance";
+import { isMobileAttendanceDevice, officesStore, selfHistoryStore, useStoreValue, type SelfRecord } from "@/data/self-attendance";
 import { getAccessToken, getStoredUser, hrApi } from "@/lib/api";
 
 type DemoState = "not-in" | "working" | "complete" | "appeal";
@@ -62,11 +62,27 @@ export function DashboardAttendanceWidget() {
   const [userRole, setUserRole] = useState(currentUser.role);
   const [userInitials, setUserInitials] = useState(currentUser.initials);
   const [activeBranch, setActiveBranch] = useState<{ id: number; name: string; latitude: number; longitude: number; radius: number } | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const [policyLoaded, setPolicyLoaded] = useState(false);
+  const [policyFetchOk, setPolicyFetchOk] = useState(false);
+  const [clockinMobileOnly, setClockinMobileOnly] = useState(false);
+  const [isMobileDevice, setIsMobileDevice] = useState(false);
 
   const fetchTodayStatus = async () => {
-    if (!getAccessToken()) return;
+    if (!getAccessToken()) {
+      setPolicyLoaded(true);
+      return;
+    }
     try {
       const data = await hrApi.getTodayAttendance();
+      setPolicyFetchOk(true);
+      if (data.policy) {
+        setClockinMobileOnly(Boolean(data.policy.clockin_mobile_only));
+      }
+      const localMobile = isMobileAttendanceDevice();
+      setIsMobileDevice(
+        localMobile && (typeof data.is_mobile_device === "boolean" ? data.is_mobile_device : true),
+      );
       if (data.employee) {
         setUserName(data.employee.name);
         if (data.employee.designation_title) {
@@ -100,10 +116,14 @@ export function DashboardAttendanceWidget() {
       }
     } catch {
       // Deferred offline fallback
+    } finally {
+      setPolicyLoaded(true);
     }
   };
 
   useEffect(() => {
+    setMounted(true);
+    setIsMobileDevice(isMobileAttendanceDevice());
     const user = getStoredUser();
     if (user && user.name) {
       setUserName(user.name);
@@ -286,6 +306,10 @@ export function DashboardAttendanceWidget() {
 
   const dynamicCoords = coords ? `${coords.lat.toFixed(4)}° N, ${coords.lng.toFixed(4)}° E` : "Location acquired";
   const dynamicPlace = coords ? `Current Location (${dynamicCoords})` : "Outside geofence area";
+
+  if (!mounted || !policyLoaded || (!policyFetchOk && !isMobileDevice) || (clockinMobileOnly && !isMobileDevice)) {
+    return null;
+  }
 
   return (
     <>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, MapPinOff, Navigation, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, UserRound, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, MapPinOff, Monitor, Navigation, Pencil, Plus, RefreshCw, ShieldAlert, Smartphone, Trash2, UserRound, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
@@ -25,7 +25,7 @@ import { Field } from "@/components/sales/shared";
 import { currentUser } from "@/lib/user";
 import { dayOffset } from "@/data/finance";
 import { logAudit } from "@/data/audit";
-import { appealsStore, officesStore, selfHistoryStore, useStoreValue, type Appeal, type Office, type SelfRecord } from "@/data/self-attendance";
+import { appealsStore, isMobileAttendanceDevice, officesStore, selfHistoryStore, useStoreValue, type Appeal, type Office, type SelfRecord } from "@/data/self-attendance";
 import { useCan, useCurrentRole } from "@/lib/access";
 import { api, getAccessToken, getStoredUser, hrApi } from "@/lib/api";
 
@@ -124,8 +124,23 @@ export function MarkAttendance() {
   const [userName, setUserName] = useState(currentUser.name);
   const [userRole, setUserRole] = useState(currentUser.role);
   const [userInitials, setUserInitials] = useState(currentUser.initials);
-  const [shiftLabel, setShiftLabel] = useState("09:30 – 18:00");
+  const [shiftLabel, setShiftLabel] = useState("09:30 – 17:30");
   const [shiftStart, setShiftStart] = useState("09:30");
+  const [attPolicy, setAttPolicy] = useState({
+    auto_checkout_enabled: true,
+    default_shift_end: "17:30",
+    overtime_enabled: true,
+    overtime_grace_minutes: 60,
+    clockin_mobile_only: false,
+  });
+  const [otEligible, setOtEligible] = useState(false);
+  const [otState, setOtState] = useState<"none" | "eligible" | "active" | "completed" | "expired">("none");
+  const [serverIsMobileDevice, setServerIsMobileDevice] = useState<boolean | null>(null);
+  const isMobileBrowser = useMemo(() => {
+    const localMobile = isMobileAttendanceDevice();
+    return serverIsMobileDevice !== null ? localMobile && serverIsMobileDevice : localMobile;
+  }, [serverIsMobileDevice]);
+  const blockedByDevicePolicy = Boolean(attPolicy.clockin_mobile_only && !isMobileBrowser);
 
   // Sync logged in user profile & today's punch state from live API
   useEffect(() => {
@@ -146,6 +161,10 @@ export function MarkAttendance() {
     if (getAccessToken()) {
       hrApi.getTodayAttendance()
         .then((res) => {
+          if (res.policy) setAttPolicy(res.policy);
+          if (typeof res.is_mobile_device === "boolean") setServerIsMobileDevice(res.is_mobile_device);
+          if (typeof res.ot_eligible === "boolean") setOtEligible(res.ot_eligible);
+          if (res.ot_state) setOtState(res.ot_state);
           if (res.employee) {
             setUserName(res.employee.name);
             if (res.employee.designation_title) {
@@ -159,9 +178,8 @@ export function MarkAttendance() {
               .slice(0, 2)
               .toUpperCase();
             if (inits) setUserInitials(inits);
-            // Populate shift times from employee record (falls back to 09:30–18:00 if absent)
             const start = res.employee.shift_start || "09:30";
-            const end = res.employee.shift_end || "18:00";
+            const end = res.policy?.default_shift_end || res.employee.shift_end || "17:30";
             setShiftStart(start);
             setShiftLabel(`${start} – ${end}`);
           }
@@ -173,6 +191,10 @@ export function MarkAttendance() {
               iso: today.iso,
               checkIn: res.record.check_in || "—",
               checkOut: res.record.check_out || "—",
+              autoClockedOut: Boolean(res.record.auto_clocked_out),
+              otCheckIn: res.record.ot_check_in || "",
+              otCheckOut: res.record.ot_check_out || "",
+              otHours: Number(res.record.ot_hours) || 0,
               place: res.record.location || res.branch?.name || "Verified office",
               loc: "Verified",
               status: (res.record.status as any) || "Present",
@@ -190,7 +212,15 @@ export function MarkAttendance() {
   const [selfie, setSelfie] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [appealOpen, setAppealOpen] = useState(false);
-  const action: "Check-in" | "Check-out" | null = !todayRec ? "Check-in" : todayRec.checkOut === "—" && todayRec.status !== "Appeal pending" ? "Check-out" : null;
+  const action: "Check-in" | "Check-out" | "Start Overtime" | "End Overtime" | null = !todayRec
+    ? "Check-in"
+    : todayRec.checkOut === "—" && todayRec.status !== "Appeal pending"
+    ? "Check-out"
+    : todayRec.otCheckIn && !todayRec.otCheckOut
+    ? "End Overtime"
+    : todayRec.checkOut !== "—" && !todayRec.otCheckIn && otEligible
+    ? "Start Overtime"
+    : null;
 
   const verify = () => {
     setCheck({ state: "checking" });
@@ -290,12 +320,15 @@ export function MarkAttendance() {
     setIsSubmitting(true);
     if (getAccessToken()) {
       try {
+        const punchAction: "auto" | "ot_in" | "ot_out" =
+          action === "Start Overtime" ? "ot_in" : action === "End Overtime" ? "ot_out" : "auto";
         const res = await hrApi.punchAttendance({
           latitude: punchLat,
           longitude: punchLng,
           branch_id: check.branchId ?? (o ? Number(o.id) || null : null),
           accuracy: check.accuracy ?? undefined,
           selfie: selfie || undefined,
+          action: punchAction,
         });
         if (action === "Check-in") {
           selfHistoryStore.set((h) => [
@@ -315,8 +348,25 @@ export function MarkAttendance() {
           ]);
         } else {
           selfHistoryStore.set((h) =>
-            h.map((r) => (r.iso === today.iso ? { ...r, checkOut: res.record.check_out || t, selfie: selfie || res.record.selfie || r.selfie } : r))
+            h.map((r) =>
+              r.iso === today.iso
+                ? {
+                    ...r,
+                    checkOut: res.record.check_out || r.checkOut || t,
+                    autoClockedOut: Boolean(res.record.auto_clocked_out),
+                    otCheckIn: res.record.ot_check_in || r.otCheckIn || "",
+                    otCheckOut: res.record.ot_check_out || r.otCheckOut || "",
+                    otHours: Number(res.record.ot_hours ?? r.otHours ?? 0),
+                    selfie: selfie || res.record.selfie || r.selfie,
+                  }
+                : r,
+            ),
           );
+          if (punchAction === "ot_in") setOtState("active");
+          if (punchAction === "ot_out") {
+            setOtState("completed");
+            setOtEligible(false);
+          }
         }
         logAudit({
           action: action === "Check-in" ? "Checked in" : "Checked out",
@@ -370,7 +420,34 @@ export function MarkAttendance() {
 
   return (
     <>
-      <SectionHeader title="Mark attendance" description="Employee → Mark attendance → Verify location → Attendance recorded." />
+      <SectionHeader
+        title="Mark attendance"
+        description="Employee → Mark attendance → Verify location → Attendance recorded."
+        actions={
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium",
+              attPolicy.clockin_mobile_only
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                : "border-border bg-muted/40 text-muted-foreground",
+            )}
+          >
+            {attPolicy.clockin_mobile_only ? <Smartphone className="size-3.5" /> : <Monitor className="size-3.5" />}
+            {attPolicy.clockin_mobile_only ? "Mobile Only Enforced" : "All Devices Allowed"}
+          </span>
+        }
+      />
+      {blockedByDevicePolicy ? (
+        <div className="mb-4 flex items-start gap-2.5 rounded-md border border-destructive/40 bg-destructive/10 p-3.5 text-sm text-destructive">
+          <Smartphone className="mt-0.5 size-5 shrink-0" />
+          <div>
+            <p className="font-semibold">Mobile Phone Required for Clock-In</p>
+            <p className="text-xs opacity-90">
+              Company policy restricts Attendance Check-in / Check-out / Overtime to Mobile devices only. Open this page on your mobile phone inside the office, or ask HR to switch to &quot;All Devices&quot; in Attendance &amp; Pay Policy.
+            </p>
+          </div>
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4 pb-24 lg:pb-0">
           {/* Identity & clock */}
@@ -395,9 +472,25 @@ export function MarkAttendance() {
               </div>
               <div className="rounded-md border border-border p-2">
                 <p className="text-muted-foreground">Check-out</p>
-                <p className="mt-0.5 text-base font-semibold tabular">{todayRec?.checkOut ?? "—"}</p>
+                <p className="mt-0.5 text-base font-semibold tabular">
+                  {todayRec?.checkOut ?? "—"}
+                  {todayRec?.autoClockedOut ? <span className="ml-1 text-[10px] font-normal text-muted-foreground">(Auto)</span> : null}
+                </p>
               </div>
             </div>
+            {todayRec?.otCheckIn ? (
+              <div className="mt-2 rounded-md border border-primary/25 bg-primary/5 px-3 py-2 text-xs flex items-center justify-between">
+                <span className="text-primary font-medium flex items-center gap-1.5"><Clock className="size-3.5" /> Overtime</span>
+                <span className="tabular font-semibold">
+                  {todayRec.otCheckIn} – {todayRec.otCheckOut || "Active"}
+                  {todayRec.otHours ? ` (${todayRec.otHours.toFixed(2)} hrs)` : ""}
+                </span>
+              </div>
+            ) : otState === "eligible" ? (
+              <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                Overtime grace window open ({attPolicy.overtime_grace_minutes} min after {todayRec?.checkOut}). Verify office GPS below and click <b>Start Overtime</b>.
+              </div>
+            ) : null}
             {todayRec ? (
               <div className="mt-3 flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Today's status</span>
@@ -469,33 +562,41 @@ export function MarkAttendance() {
                 </p>
               </div>
             )}
-            <Button variant="outline" className="h-11 w-full" onClick={verify} disabled={check.state === "checking" || !action}>
+            <Button variant="outline" className="h-11 w-full" onClick={verify} disabled={check.state === "checking" || !action || blockedByDevicePolicy}>
               <Navigation className="size-4" /> {check.state === "idle" ? "Verify location" : "Verify again"}
             </Button>
           </Panel>
 
           {/* Action bar — sticky at the bottom on phones */}
           <div className="fixed inset-x-0 bottom-16 z-30 border-t border-border bg-background/95 p-3 backdrop-blur md:bottom-0 lg:static lg:border-0 lg:bg-transparent lg:p-0">
-            {!action ? (
+            {blockedByDevicePolicy ? (
+              <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-center text-xs font-medium text-destructive">
+                Clock-in disabled on Desktop PC (Mobile Only policy active).
+              </p>
+            ) : !action ? (
               <p className="rounded-md border border-border bg-card p-3 text-center text-sm text-muted-foreground">
-                {todayRec?.status === "Appeal pending" ? "Your appeal for today is awaiting review." : "You're done for today. See you tomorrow!"}
+                {todayRec?.status === "Appeal pending"
+                  ? "Your appeal for today is awaiting review."
+                  : otState === "completed"
+                  ? `Shift & Overtime (${todayRec?.otHours?.toFixed(2) || "0"} hrs) completed for today.`
+                  : "You're done for today. See you tomorrow!"}
               </p>
             ) : check.state === "failed" ? (
-              <Button className="h-12 w-full text-base" variant="destructive" onClick={() => setAppealOpen(true)}>
-                <ShieldAlert className="size-5" /> Appeal attendance
+              <Button className="h-auto min-h-12 w-full py-2.5 text-sm sm:text-base" variant="destructive" onClick={() => setAppealOpen(true)}>
+                <ShieldAlert className="size-5 shrink-0" /> Appeal attendance
               </Button>
             ) : (
               <Button
-                className="h-12 w-full text-base"
+                className="h-auto min-h-12 w-full whitespace-normal py-2.5 text-center text-sm sm:text-base"
                 disabled={check.state !== "verified" || isSubmitting}
                 onClick={submit}
               >
                 {isSubmitting ? (
-                  <RefreshCw className="size-5 animate-spin" />
-                ) : action === "Check-in" ? (
-                  <LogIn className="size-5" />
+                  <RefreshCw className="size-5 shrink-0 animate-spin" />
+                ) : action === "Check-in" || action === "Start Overtime" ? (
+                  <LogIn className="size-5 shrink-0" />
                 ) : (
-                  <LogOut className="size-5" />
+                  <LogOut className="size-5 shrink-0" />
                 )}{" "}
                 {action}
                 {check.state !== "verified" ? " — verify location first" : ""}
@@ -512,7 +613,7 @@ export function MarkAttendance() {
       <AppealDialog
         open={appealOpen}
         onOpenChange={setAppealOpen}
-        action={action ?? "Check-in"}
+        action={action === "Check-out" || action === "End Overtime" ? "Check-out" : "Check-in"}
         place={check.place ?? ""}
         coords={check.coords ?? ""}
         distance={check.distance ?? ""}
