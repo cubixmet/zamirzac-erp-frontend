@@ -628,10 +628,11 @@ export function FollowUps() {
     api.get<any>("/sales/follow-ups/")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        const mapped: (FollowUp & { scheduledTime?: string; quotationCode?: string })[] = list.map((f: any) => ({
+        const mapped: (FollowUp & { scheduledTime?: string; quotationCode?: string; contactPhone?: string })[] = list.map((f: any) => ({
           id: f.code || f.id,
           customer: f.customer,
           contact: f.contact || "—",
+          contactPhone: f.contact_phone || "",
           date: f.scheduled_time ? `${f.date || f.scheduled_date} · ${String(f.scheduled_time).slice(0, 5)}` : (f.date || f.scheduled_date),
           iso: f.iso || f.scheduled_date,
           scheduledTime: f.scheduled_time ? String(f.scheduled_time).slice(0, 5) : "",
@@ -667,13 +668,24 @@ export function FollowUps() {
 
   const handleSaveFollowUp = async (data: Record<string, any>, item: FollowUp | null) => {
     const cust = String(data["Customer / lead"] || "").trim();
+    const contact = String(data["Contact person"] || "").trim();
+    const contactPhone = String(data["Phone number"] || "").trim();
     if (!cust) {
       toast.error("Customer or lead name is required");
       return false;
     }
+    if (!contact) {
+      toast.error("Contact person name is required");
+      return false;
+    }
+    if (!contactPhone) {
+      toast.error("Contact phone number is required");
+      return false;
+    }
     const payload: Record<string, any> = {
       customer: cust,
-      contact: String(data["Contact person"] || "").trim(),
+      contact,
+      contact_phone: contactPhone,
       scheduled_date: data["Date"] || new Date().toISOString().split("T")[0],
       scheduled_time: data["Time (optional)"] ? `${data["Time (optional)"]}:00` : null,
       follow_up_type: data["Type"] || "Call",
@@ -710,9 +722,15 @@ export function FollowUps() {
     }
   };
 
-  const Card = ({ f }: { f: FollowUp }) => (
+  const Card = ({ f }: { f: FollowUp & { contactPhone?: string } }) => (
     <li className="flex items-start justify-between gap-3 px-4 py-3">
-      <div className="min-w-0"><p className="truncate text-sm font-medium">{f.customer}</p><p className="text-xs text-muted-foreground">{f.type} · {f.contact} · {f.assigned}</p><p className="mt-1 text-xs">{f.notes}</p></div>
+      <div className="min-w-0">
+        <p className="truncate text-sm font-medium">{f.customer}</p>
+        <p className="text-xs text-muted-foreground">
+          {f.type} · {f.contact}{f.contactPhone ? ` (${f.contactPhone})` : ""} · {f.assigned}
+        </p>
+        <p className="mt-1 text-xs">{f.notes}</p>
+      </div>
       <div className="shrink-0 text-right"><p className={cn("text-xs font-medium", f.status === "Overdue" ? "text-destructive" : "text-muted-foreground")}>{f.date}</p><Button size="sm" variant="ghost" className="mt-1 h-7" onClick={() => done(f)}>Done</Button></div>
     </li>
   );
@@ -727,13 +745,14 @@ export function FollowUps() {
           {upcoming.length ? <ul className="divide-y divide-border">{upcoming.slice(0, 6).map((f) => <Card key={f.id} f={f} />)}</ul> : <div className="p-5"><EmptyState title="No upcoming follow-ups" /></div>}
         </Panel>
       </div>
-      <DataTable<FollowUp> rows={rows} getId={(f) => f.id} entity="follow-up" removeLabel="Delete" search={(f) => `${f.customer} ${f.contact} ${f.notes}`}
+      <DataTable<FollowUp> rows={rows} getId={(f) => f.id} entity="follow-up" removeLabel="Delete" search={(f: any) => `${f.customer} ${f.contact} ${f.contactPhone || ""} ${f.notes}`}
         filters={[{ label: "Types", get: (f) => f.type }, { label: "Assignees", get: (f) => f.assigned }, { label: "Status", get: (f) => f.status }]} createLabel="Schedule follow-up"
         onSave={handleSaveFollowUp}
         onDelete={handleDeleteFollowUp}
         form={(f: any) => <FormGrid fields={[
           { label: "Customer / lead", value: f?.customer, wide: true },
-          { label: "Contact person", value: f?.contact },
+          { label: "Contact person", value: f?.contact === "—" ? "" : f?.contact },
+          { label: "Phone number", value: f?.contactPhone ?? "" },
           { label: "Date", value: f?.iso ?? new Date().toISOString().split("T")[0], type: "date" },
           { label: "Time (optional)", value: f?.scheduledTime ?? "", type: "time", required: false },
           { label: "Type", value: f?.type ?? "Meeting", options: ["Call", "Visit", "WhatsApp", "Email", "Meeting"] },

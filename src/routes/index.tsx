@@ -131,6 +131,7 @@ function Dashboard() {
 
   const canViewAccounting = useCan("View", "Accounting");
   const canViewSales = useCan("View", "Sales");
+  const canViewPurchase = useCan("View", "Purchase");
   const canViewInventory = useCan("View", "Inventory");
   const canViewFinance = canViewAccounting || canViewSales;
 
@@ -174,13 +175,59 @@ function Dashboard() {
   };
 
   const kpis = [
-    { label: "Total Sales", value: totals.sales, delta: 0 },
-    { label: "Total Purchases", value: totals.purchase, delta: 0 },
-    { label: "Receivables", value: liveData?.totals?.receivables ?? 0, delta: 0, hint: "Customer balance" },
-    { label: "Payables", value: liveData?.totals?.payables ?? 0, delta: 0, hint: "Supplier dues" },
-    { label: "Cash Balance", value: liveData?.totals?.cash_balance ?? 0, delta: 0, hint: "Cash accounts" },
-    { label: "Bank Balance", value: liveData?.totals?.bank_balance ?? 0, delta: 0, hint: "Bank accounts" },
-    { label: "Net Profit", value: totals.profit, delta: 0 },
+    {
+      label: "Total Sales",
+      value: totals.sales,
+      delta: 0,
+      to: canViewSales ? ("/sales/$section" as const) : null,
+      params: { section: "invoices" },
+    },
+    {
+      label: "Total Purchases",
+      value: totals.purchase,
+      delta: 0,
+      to: canViewPurchase ? ("/purchase/$section" as const) : null,
+      params: { section: "bills" },
+    },
+    {
+      label: "Receivables",
+      value: liveData?.totals?.receivables ?? 0,
+      delta: 0,
+      hint: "Customer balance",
+      to: canViewAccounting ? ("/accounting/$section" as const) : canViewSales ? ("/sales/$section" as const) : null,
+      params: canViewAccounting ? { section: "customer-ledger" } : { section: "invoices" },
+    },
+    {
+      label: "Payables",
+      value: liveData?.totals?.payables ?? 0,
+      delta: 0,
+      hint: "Supplier dues",
+      to: canViewAccounting ? ("/accounting/$section" as const) : canViewPurchase ? ("/purchase/$section" as const) : null,
+      params: canViewAccounting ? { section: "supplier-ledger" } : { section: "bills" },
+    },
+    {
+      label: "Cash Balance",
+      value: liveData?.totals?.cash_balance ?? 0,
+      delta: 0,
+      hint: "Cash accounts",
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "cash-bank" },
+    },
+    {
+      label: "Bank Balance",
+      value: liveData?.totals?.bank_balance ?? 0,
+      delta: 0,
+      hint: "Bank accounts",
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "cash-bank" },
+    },
+    {
+      label: "Net Profit",
+      value: totals.profit,
+      delta: 0,
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "profit-loss" },
+    },
   ];
 
   return (
@@ -260,9 +307,15 @@ function Dashboard() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
             {kpis.map((k) => {
               const up = k.delta >= 0;
-              return (
-                <Panel key={k.label} bodyClassName="p-4">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{k.label}</p>
+              const card = (
+                <Panel
+                  bodyClassName="p-4"
+                  className={k.to ? "h-full transition-colors hover:border-primary/40 hover:bg-muted/20" : "h-full"}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{k.label}</p>
+                    {k.to ? <ArrowUpRight className="size-3.5 text-muted-foreground/70" /> : null}
+                  </div>
                   <p className="mt-2 text-lg font-semibold tabular text-foreground">{inr(k.value)}</p>
                   <div className="mt-1.5 flex items-center justify-between text-xs">
                     <span className={up ? "inline-flex items-center gap-1 font-medium text-success" : "inline-flex items-center gap-1 font-medium text-destructive"}>
@@ -271,6 +324,13 @@ function Dashboard() {
                     <span className="text-muted-foreground">{k.hint ?? activePeriodHint}</span>
                   </div>
                 </Panel>
+              );
+              return k.to ? (
+                <Link key={k.label} to={k.to} params={k.params as any} className="block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {card}
+                </Link>
+              ) : (
+                <div key={k.label}>{card}</div>
               );
             })}
           </div>

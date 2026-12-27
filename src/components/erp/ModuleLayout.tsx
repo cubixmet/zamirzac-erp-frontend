@@ -243,7 +243,7 @@ export function ExportButtons({
           window.print();
         }}
       >
-        <Printer className="size-4" /> Print ({paper})
+        <Printer className="size-4" /> Print ({paper === "THERMAL" ? "Thermal" : paper})
       </Button>
     </>
   );

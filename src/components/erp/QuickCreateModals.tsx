@@ -479,7 +479,10 @@ export function QuickCreateProductDialog({
   const [sellingPrice, setSellingPrice] = useState("0");
   const [taxRate, setTaxRate] = useState("18");
   const [hsnCode, setHsnCode] = useState("");
+  const [aliases, setAliases] = useState("");
   const [minAlert, setMinAlert] = useState("10");
+  const [reorderQty, setReorderQty] = useState("0");
+  const [autoReorder, setAutoReorder] = useState(false);
   const [openingStock, setOpeningStock] = useState("0");
   const [openingBranch, setOpeningBranch] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -525,7 +528,10 @@ export function QuickCreateProductDialog({
         fd.append("selling_price", String(Number(sellingPrice) || 0));
         fd.append("default_tax_rate", String(parseTaxRate(taxRate)));
         if (hsnCode.trim()) fd.append("hsn_code", hsnCode.trim().toUpperCase());
+        if (aliases.trim()) fd.append("aliases", aliases.trim());
         fd.append("min_stock_alert", String(Number(minAlert) || 0));
+        fd.append("reorder_quantity", String(Number(reorderQty) || 0));
+        fd.append("auto_reorder_enabled", autoReorder ? "true" : "false");
         if (numOpening > 0) {
           fd.append("opening_stock", String(numOpening));
           if (openingBranch) fd.append("opening_branch", openingBranch);
@@ -543,7 +549,10 @@ export function QuickCreateProductDialog({
           selling_price: String(Number(sellingPrice) || 0),
           default_tax_rate: parseTaxRate(taxRate),
           hsn_code: hsnCode.trim().toUpperCase(),
+          aliases: aliases.trim(),
           min_stock_alert: Number(minAlert) || 0,
+          reorder_quantity: Number(reorderQty) || 0,
+          auto_reorder_enabled: autoReorder,
         };
         if (numOpening > 0) {
           payload["opening_stock"] = String(numOpening);
@@ -555,6 +564,9 @@ export function QuickCreateProductDialog({
       setCode("");
       setName("");
       setHsnCode("");
+      setAliases("");
+      setReorderQty("0");
+      setAutoReorder(false);
       setOpeningStock("0");
       setImageFile(null);
       onCreated(created);
@@ -594,6 +606,10 @@ export function QuickCreateProductDialog({
               <label className="grid gap-1 text-sm sm:col-span-2">
                 <span className="text-xs font-medium text-foreground/80">Item name <span className="text-destructive">*</span></span>
                 <Input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Product name" className="h-9" />
+              </label>
+              <label className="grid gap-1 text-sm sm:col-span-2">
+                <span className="text-xs font-medium text-foreground/80">Alternate names / Aliases (comma separated)</span>
+                <Input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="e.g. CR80 Card, Blank PVC Card, 0.76mm Card" className="h-9" />
               </label>
               <div className="grid gap-1 text-sm">
                 <div className="flex items-center justify-between">
@@ -646,6 +662,14 @@ export function QuickCreateProductDialog({
               <label className="grid gap-1 text-sm">
                 <span className="text-xs font-medium text-foreground/80">Low-stock alert qty</span>
                 <Input type="number" step="any" min={0} value={minAlert} onChange={(e) => setMinAlert(e.target.value)} className="h-9" />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Default reorder qty</span>
+                <Input type="number" step="any" min={0} value={reorderQty} onChange={(e) => setReorderQty(e.target.value)} placeholder="Auto PO qty" className="h-9" />
+              </label>
+              <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                <input type="checkbox" checked={autoReorder} onChange={(e) => setAutoReorder(e.target.checked)} className="size-4 rounded border-border" />
+                <span className="text-xs font-medium text-foreground/80">Enable automatic low-stock purchase alert &amp; reorder suggestion</span>
               </label>
               <label className="grid gap-1 text-sm">
                 <span className="text-xs font-medium text-foreground/80">Opening stock qty</span>

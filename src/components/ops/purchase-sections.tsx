@@ -289,6 +289,11 @@ export function Suppliers() {
 export function PurchaseOrders() {
   const nav = useNavigate();
   const [rows, setRows] = useState<PO[]>([]);
+  const [emailTarget, setEmailTarget] = useState<PO | null>(null);
+  const [emailTo, setEmailTo] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailBody, setEmailBody] = useState("");
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   const fetchOrders = () => {
     api.get<any>("/purchases/orders/").then((res) => {
@@ -298,6 +303,7 @@ export function PurchaseOrders() {
         return {
           id: p.code || `PO-${p.id}`,
           backendId: p.id,
+          orderMode: (p.order_mode === "RFQ" ? "RFQ" : "Priced") as "RFQ" | "Priced",
           date: dt.toLocaleDateString(),
           iso: p.order_date || dt.toISOString().slice(0, 10),
           supplier: p.supplier_name || `Supplier #${p.supplier}`,
@@ -352,6 +358,9 @@ export function PurchaseOrders() {
         actions={
           <>
             <ExportButtons exportEndpoint="/purchases/orders/export/" filenamePrefix="purchase_orders" moduleName="Purchase" />
+            <Button variant="outline" size="sm" onClick={() => nav({ to: "/inventory/$section", params: { section: "alerts" } })}>
+              <Sparkles className="size-4" /> Low-Stock Rate Analyzer
+            </Button>
             {canCreate ? (
               <Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}>
                 <Plus className="size-4" /> New purchase order
@@ -391,15 +400,27 @@ export function PurchaseOrders() {
               toast.error(err?.message || "Failed to update status");
             }
           } },
-          { label: "Send to supplier", icon: <Send className="size-4" />, show: (p) => canEdit && (p.status === "Draft" || p.status === "Sent"), onClick: async (p) => {
-            try {
-              const res = await purchasesApi.sendPurchaseOrder(p.backendId || p.id);
-              toast.success(res.message || `${p.id} sent to supplier via email`);
-              fetchOrders();
-            } catch (err: any) {
-              toast.error(err?.message || "Failed to dispatch purchase order email");
-            }
-          } },
+          {
+            label: "Customize & Email to supplier",
+            icon: <Send className="size-4" />,
+            show: (p) => canEdit && (p.status === "Draft" || p.status === "Sent"),
+            onClick: (p) => {
+              setEmailTarget(p);
+              setEmailTo("");
+              setEmailSubject(`Order Requirement List ${p.id} from Zamirzac Solutions`);
+              const linesTxt = p.lines.map((l, idx) => `${idx + 1}. ${itemName(l.code)} (${l.code}) — Qty: ${l.qty}`).join("\n");
+              setEmailBody(`Dear ${p.supplier},\n\nPlease supply / quote your best price and delivery date for:\n\n${linesTxt}\n\n${p.notes ? `Notes: ${p.notes}\n\n` : ""}Regards,\nZamirzac Solutions`);
+            },
+          },
+          {
+            label: "Share order on WhatsApp",
+            icon: <ExternalLink className="size-4" />,
+            onClick: (p) => {
+              const linesTxt = p.lines.map((l, idx) => `${idx + 1}. ${itemName(l.code)} — Qty: ${l.qty}`).join("%0A");
+              const msg = `Purchase Order ${p.id} (${p.date})%0ASupplier: ${p.supplier}%0AItems:%0A${linesTxt}%0A${p.notes ? `%0ANotes: ${p.notes}` : ""}`;
+              window.open(`https://wa.me/?text=${encodeURIComponent(decodeURIComponent(msg))}`, "_blank", "noopener,noreferrer");
+            },
+          },
           { label: "Cancel order", icon: <X className="size-4" />, show: (p) => canEdit && p.status !== "Cancelled" && p.status !== "Received", onClick: async (p) => {
             try {
               await api.patch(`/purchases/orders/${p.backendId || p.id}/`, { status: "Cancelled" });
@@ -411,24 +432,88 @@ export function PurchaseOrders() {
           } },
         ]}
         columns={[
-          { key: "id", header: "PO number", sort: (p) => p.id, render: (p) => <span className="font-medium text-accent">{p.id}</span> },
+          {
+            key: "id",
+            header: "PO number",
+            sort: (p) => p.id,
+            render: (p) => (
+              <div>
+                <span className="font-medium text-accent">{p.id}</span>
+                <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {p.orderMode === "RFQ" ? "Order List" : "Priced"}
+                </span>
+              </div>
+            ),
+          },
           { key: "date", header: "Order date", sort: (p) => p.iso, render: (p) => p.date },
           { key: "sup", header: "Supplier", sort: (p) => p.supplier, render: (p) => p.supplier },
           { key: "exp", header: "Expected", render: (p) => p.expected },
           { key: "items", header: "Items", align: "right", render: (p) => p.lines.length },
-          { key: "total", header: "Total", align: "right", sort: (p) => p.total, render: (p) => inr(p.total) },
+          { key: "total", header: "Total", align: "right", sort: (p) => p.total, render: (p) => p.orderMode === "RFQ" ? <M>No Price</M> : inr(p.total) },
           { key: "st", header: "Status", render: (p) => <StatusBadge status={p.status} /> },
         ]}
         detail={(p) => <PoDetail po={p} />}
       />
+      <Dialog open={!!emailTarget} onOpenChange={(o) => !o && setEmailTarget(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Customize &amp; Email {emailTarget?.id}</DialogTitle>
+            <DialogDescription>Edit the supplier email message before sending.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Field label="Recipient email (leave blank to use supplier's saved email)">
+              <Input type="email" value={emailTo} onChange={(e) => setEmailTo(e.target.value)} placeholder="supplier@example.com" className="h-9" />
+            </Field>
+            <Field label="Email subject">
+              <Input value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} className="h-9" />
+            </Field>
+            <Field label="Message / Order body">
+              <Textarea rows={7} value={emailBody} onChange={(e) => setEmailBody(e.target.value)} />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEmailTarget(null)} disabled={sendingEmail}>Cancel</Button>
+            <Button
+              disabled={sendingEmail}
+              onClick={async () => {
+                if (!emailTarget) return;
+                setSendingEmail(true);
+                try {
+                  const res = await api.post<any>(`/purchases/orders/${emailTarget.backendId || emailTarget.id}/send-po/`, {
+                    ...(emailTo.trim() ? { email: emailTo.trim() } : {}),
+                    subject: emailSubject.trim(),
+                    body: emailBody.trim(),
+                  });
+                  toast.success(res?.message || `${emailTarget.id} emailed to supplier`);
+                  setEmailTarget(null);
+                  fetchOrders();
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to dispatch email");
+                } finally {
+                  setSendingEmail(false);
+                }
+              }}
+            >
+              <Send className="size-4" /> {sendingEmail ? "Sending..." : "Send Email"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 function PoDetail({ po }: { po: PO }) {
   return (
     <div className="space-y-3">
-      <DetailGrid items={[["Supplier", po.supplier], ["Status", <StatusBadge key="s" status={po.status} />], ["Order date", po.date], ["Expected delivery", po.expected], ["Total", inr(po.total)], ["Attachments", `${po.attachments} file(s)`]]} />
-      <ul className="divide-y divide-border rounded-md border border-border text-sm">{po.lines.map((l) => <li key={l.code} className="flex justify-between gap-3 px-3 py-2"><span className="truncate">{itemName(l.code)}</span><span className="tabular text-muted-foreground">{l.qty} × ₹{l.rate}</span></li>)}</ul>
+      <DetailGrid items={[["Supplier", po.supplier], ["Format", po.orderMode === "RFQ" ? "Order List (No Price)" : "Standard Priced PO"], ["Status", <StatusBadge key="s" status={po.status} />], ["Order date", po.date], ["Expected delivery", po.expected], ["Total", po.orderMode === "RFQ" ? "No Price (RFQ)" : inr(po.total)], ["Attachments", `${po.attachments} file(s)`]]} />
+      <ul className="divide-y divide-border rounded-md border border-border text-sm">
+        {po.lines.map((l) => (
+          <li key={l.code} className="flex justify-between gap-3 px-3 py-2">
+            <span className="truncate">{itemName(l.code)}</span>
+            <span className="tabular text-muted-foreground">{po.orderMode === "RFQ" ? `Qty: ${l.qty}` : `${l.qty} × ₹${l.rate}`}</span>
+          </li>
+        ))}
+      </ul>
       {po.notes ? <p className="text-sm text-muted-foreground">Note: {po.notes}</p> : null}
     </div>
   );
@@ -513,6 +598,7 @@ export function NewPurchaseOrder() {
     });
   }, []);
 
+  const [orderMode, setOrderMode] = useState<"RFQ" | "Priced">("RFQ");
   const [savingMode, setSavingMode] = useState<"Draft" | "Sent" | null>(null);
   const [deliverTo, setDeliverTo] = useState("");
 
@@ -539,9 +625,9 @@ export function NewPurchaseOrder() {
         return {
           item: Number(itemObj?.backendId) || Number(itemObj?.id) || 1,
           quantity: Number(l.qty) || 1,
-          unit_price: Number(l.rate) || 0,
-          discount_percentage: Number(l.discount) || 0,
-          tax_rate: parseTaxRate(l.tax),
+          unit_price: orderMode === "RFQ" ? 0 : (Number(l.rate) || 0),
+          discount_percentage: orderMode === "RFQ" ? 0 : (Number(l.discount) || 0),
+          tax_rate: orderMode === "RFQ" ? 0 : parseTaxRate(l.tax),
         };
       });
 
@@ -549,6 +635,7 @@ export function NewPurchaseOrder() {
 
       const payload = {
         supplier: targetSupId,
+        order_mode: orderMode,
         order_date: orderDate,
         expected_delivery_date: expectedDate || null,
         status: statusStr,
@@ -611,6 +698,15 @@ export function NewPurchaseOrder() {
           </div>
           <Field label="Order date" required><Input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} /></Field>
           <Field label="Expected delivery"><Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} /></Field>
+          <Field label="Order format">
+            <Select value={orderMode} onValueChange={(v) => setOrderMode(v as "RFQ" | "Priced")}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="RFQ">Order List (No Price / RFQ)</SelectItem>
+                <SelectItem value="Priced">Standard Priced PO</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
           <div className="grid gap-1.5 text-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-foreground/80">Deliver to</span>
@@ -631,7 +727,7 @@ export function NewPurchaseOrder() {
         bodyClassName="p-0"
         actions={<Button type="button" variant="outline" size="sm" onClick={() => setProdQuickOpen(true)}><Plus className="size-3.5" /> New product</Button>}
       >
-        <LineEditor lines={lines} onChange={setLines} catalog={catalogItems.length ? catalogItems : buyable} />
+        <LineEditor lines={lines} onChange={setLines} catalog={catalogItems.length ? catalogItems : buyable} hidePricing={orderMode === "RFQ"} />
       </Panel>
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Notes"><Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} /></Panel>

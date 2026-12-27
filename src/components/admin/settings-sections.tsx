@@ -1,9 +1,10 @@
 import { useState, useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, Cpu, KeyRound, Lock, Plug, RefreshCw, ShieldAlert, ShieldCheck, Unplug, Usb, Loader2, Plus, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, KeyRound, Lock, Plug, Printer, QrCode, RefreshCw, ShieldAlert, ShieldCheck, Unplug, Upload, Usb, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Panel, StatusBadge } from "@/components/erp/primitives";
+import { CompanyLogo } from "@/components/erp/CompanyLogo";
 import { QuickCreateBranchDialog } from "@/components/erp/QuickCreateModals";
 import { SectionHeader } from "@/components/erp/ModuleLayout";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Field } from "@/components/sales/shared";
 import { company } from "@/config/company";
 import { license, type LicenseState } from "@/data/admin";
-import { api, getAccessToken, settingsApi } from "@/lib/api";
+import { api, API_BASE_URL, getAccessToken, settingsApi } from "@/lib/api";
 import { logAudit } from "@/data/audit";
 
 // ---------- building blocks ----------
@@ -1430,6 +1431,999 @@ export function SystemSettings() {
           loadBranches();
         }}
       />
+    </>
+  );
+}
+
+const PRINT_SWATCHES = [
+  "#1E40AF", "#0369A1", "#0F766E", "#15803D", "#4D7C0F",
+  "#B45309", "#C2410C", "#B91C1C", "#BE123C", "#9333EA",
+  "#7C3AED", "#4338CA", "#334155", "#0F172A", "#6D28D9",
+  "#0284C7", "#059669", "#D97706", "#DC2626", "#475569",
+] as const;
+
+export function PrintSettings() {
+  const [tab, setTab] = useState<"regular" | "thermal">("regular");
+  const [regSubTab, setRegSubTab] = useState<"layout" | "colors">("layout");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [biz, setBiz] = useState<Record<string, any>>({});
+  const [cfg, setCfg] = useState({
+    printer_mode: "regular",
+    make_regular_default: true,
+    make_thermal_default: false,
+    regular_layout: "Tally Theme",
+    accent_color: "#1E40AF",
+    repeat_header_all_pages: true,
+    show_company_name: true,
+    show_company_logo: true,
+    show_company_address: true,
+    show_company_email: true,
+    show_company_phone: true,
+    show_company_gstin: true,
+    show_ship_to: true,
+    show_transport_details: true,
+    show_bank_details: true,
+    show_upi_qr: true,
+    qr_mode: "upi" as "upi" | "image",
+    qr_image_url: "",
+    qr_doc_id: null as number | null,
+    show_terms: true,
+    show_signatory: true,
+    expand_table_to_page: false,
+    min_item_rows: 0,
+    show_hsn_col: true,
+    show_discount_col: true,
+    show_tax_col: true,
+    show_description: true,
+    show_total_item_qty: true,
+    show_decimals: true,
+    show_received_amount: true,
+    show_balance_amount: true,
+    show_previous_balance: true,
+    show_tax_summary: true,
+    show_amount_in_words: true,
+    amount_words_format: "Indian",
+    show_amount_grouping: true,
+    thermal_layout: "Theme 3",
+    thermal_page_size: "3 Inch",
+    thermal_custom_chars: 48,
+    thermal_bold_text: true,
+    thermal_auto_cut: false,
+    thermal_open_drawer: false,
+    thermal_extra_lines: 0,
+    thermal_show_gst: true,
+    thermal_show_footer: true,
+  });
+  const [upiId, setUpiId] = useState("");
+  const [qrUploading, setQrUploading] = useState(false);
+  const [qrBlobPreview, setQrBlobPreview] = useState("");
+
+  useEffect(() => {
+    Promise.allSettled([
+      settingsApi.getSection("print"),
+      settingsApi.getSection("business"),
+    ])
+      .then(([pRes, bRes]) => {
+        if (pRes.status === "fulfilled" && pRes.value && typeof pRes.value === "object") {
+          setCfg((prev) => ({ ...prev, ...pRes.value }));
+        }
+        if (bRes.status === "fulfilled" && bRes.value && typeof bRes.value === "object") {
+          setBiz(bRes.value);
+          setUpiId(String(bRes.value["upi_id"] || ""));
+        }
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!cfg.qr_doc_id) {
+      setQrBlobPreview("");
+      return;
+    }
+    const token = getAccessToken();
+    let cancelled = false;
+    let objUrl = "";
+    fetch(`${API_BASE_URL}/documents/${cfg.qr_doc_id}/download/`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        objUrl = URL.createObjectURL(blob);
+        setQrBlobPreview(objUrl);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [cfg.qr_doc_id]);
+
+  const handleUploadQrPhoto = async (file: File | null) => {
+    if (!file) return;
+    setQrUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("name", file.name);
+      fd.append("category", "Other");
+      fd.append("type", "Image");
+      fd.append("record", "PRINT-QR");
+      fd.append("related", "Payment QR Code (GPay / PhonePe)");
+      const doc = await api.post<any>("/documents/", fd);
+      const docId = Number(doc?.id) || null;
+      setCfg((prev) => ({
+        ...prev,
+        qr_mode: "image",
+        qr_doc_id: docId,
+        qr_image_url: docId ? `/documents/${docId}/download/` : prev.qr_image_url,
+      }));
+      setQrBlobPreview(URL.createObjectURL(file));
+      toast.success("Payment QR image uploaded. Click Save print settings to apply.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload QR image");
+    } finally {
+      setQrUploading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await Promise.all([
+        settingsApi.updateSection("print", cfg),
+        settingsApi.updateSection("business", { ...biz, upi_id: upiId.trim() }),
+      ]);
+      logAudit({
+        action: "Updated print template",
+        module: "Settings",
+        record: "Print & Templates",
+        description: `Saved ${cfg.regular_layout} (${cfg.accent_color}) / Thermal ${cfg.thermal_page_size}`,
+      });
+      toast.success("Print & invoice template settings saved");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save print settings");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const qrResolvedSrc = cfg.qr_mode === "image" ? (qrBlobPreview || (cfg.qr_image_url && !cfg.qr_image_url.startsWith("/documents/") ? cfg.qr_image_url : "")) : "";
+
+  const ToggleRow = ({ label, k }: { label: string; k: keyof typeof cfg }) => (
+    <label className="flex items-center justify-between gap-2 rounded border border-border/60 px-2.5 py-1.5 text-xs hover:bg-muted/30 cursor-pointer">
+      <span>{label}</span>
+      <input
+        type="checkbox"
+        checked={Boolean(cfg[k])}
+        onChange={(e) => setCfg((prev) => ({ ...prev, [k]: e.target.checked }))}
+        className="size-4 accent-primary"
+      />
+    </label>
+  );
+
+  const coName = String(company.name || "Zamirzac Solutions");
+  const coPhone = String(company.phone || "8891633035");
+  const coEmail = String(company.email || "info@zamirzac.com");
+  const coGstin = String(company.gstin || "32AABCU9603R1Z");
+  const coAddr = String(biz["billing_address"] || company.location || "Calicut, Kerala");
+  const bankTxt = String(biz["bank_details"] || "Federal Bank · A/c 102100004821 · IFSC FDRL0001021");
+  const termsTxt = String(biz["footer_note"] || "Thanks for doing business with us!");
+  const accent = cfg.accent_color || "#1E40AF";
+  const layout = cfg.regular_layout || "Tally Theme";
+  const isTally = layout === "Tally Theme";
+  const isLandscape1 = layout === "Landscape Theme 1";
+  const isLandscape2 = layout === "Landscape Theme 2";
+  const isGst1 = layout === "GST Theme 1";
+  const isHeaderBanner = layout === "Header Banner Theme";
+  const isLandscape = isLandscape1 || isLandscape2;
+  const emptyPreviewRows = Math.max(0, Math.min(8, Number(cfg.min_item_rows || 0) - 2));
+
+  return (
+    <>
+      <SectionHeader
+        title="Print & templates"
+        description="Customize Tally regular invoices (A4/A5) and Thermal POS receipts with instant live preview."
+        actions={
+          <Button size="sm" onClick={handleSave} disabled={saving || loading}>
+            <Printer className="size-4" /> {saving ? "Saving..." : "Save print settings"}
+          </Button>
+        }
+      />
+
+      <div className="mb-4 flex border-b border-border gap-4">
+        <button
+          type="button"
+          onClick={() => setTab("regular")}
+          className={cn(
+            "pb-2.5 text-xs font-semibold uppercase tracking-wide border-b-2 transition-colors",
+            tab === "regular" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Regular Printer (A4 / A5)
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("thermal")}
+          className={cn(
+            "pb-2.5 text-xs font-semibold uppercase tracking-wide border-b-2 transition-colors",
+            tab === "thermal" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Thermal Printer (POS Roll)
+        </button>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-12 items-start">
+        <div className="space-y-4 lg:col-span-5">
+          {tab === "regular" ? (
+            <>
+              <Panel title="Layout & color theme">
+                <div className="mb-3 flex gap-4 border-b border-border text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setRegSubTab("layout")}
+                    className={cn("pb-1.5 border-b-2", regSubTab === "layout" ? "border-primary text-primary" : "border-transparent text-muted-foreground")}
+                  >
+                    CHANGE LAYOUT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRegSubTab("colors")}
+                    className={cn("pb-1.5 border-b-2", regSubTab === "colors" ? "border-primary text-primary" : "border-transparent text-muted-foreground")}
+                  >
+                    CHANGE COLORS
+                  </button>
+                </div>
+
+                {regSubTab === "layout" ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: "Tally Theme", desc: "Classic Boxed" },
+                        { id: "Landscape Theme 1", desc: "Wide Strip Totals" },
+                        { id: "Landscape Theme 2", desc: "Wide Split Tax" },
+                        { id: "GST Theme 1", desc: "Open Minimal" },
+                        { id: "Header Banner Theme", desc: "Colored Banner" },
+                      ] as const
+                    ).map((ly) => {
+                      const active = layout === ly.id;
+                      return (
+                        <button
+                          key={ly.id}
+                          type="button"
+                          onClick={() => setCfg((p) => ({ ...p, regular_layout: ly.id }))}
+                          className={cn(
+                            "rounded-md border p-2 text-left text-[11px] transition-colors",
+                            active ? "border-primary bg-primary/5 font-semibold" : "border-border hover:bg-muted/40",
+                          )}
+                        >
+                          <div className="mb-1.5 h-11 rounded border border-border bg-white p-1 flex flex-col justify-between">
+                            {ly.id === "Header Banner Theme" ? (
+                              <>
+                                <div className="flex gap-1 items-center">
+                                  <div className="h-2.5 flex-1 rounded-[1px]" style={{ backgroundColor: accent }} />
+                                  <div className="h-2.5 w-2.5 bg-slate-200 rounded-[1px]" />
+                                </div>
+                                <div className="grid grid-cols-3 gap-0.5"><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /></div>
+                                <div className="h-2.5 rounded-[1px] opacity-30" style={{ backgroundColor: accent }} />
+                              </>
+                            ) : ly.id === "GST Theme 1" ? (
+                              <>
+                                <div className="flex justify-between"><div className="h-1.5 w-8 bg-slate-300" /><div className="h-2.5 w-3 bg-slate-200" /></div>
+                                <div className="h-1.5 rounded-[1px] opacity-40" style={{ backgroundColor: accent }} />
+                                <div className="border-t border-dotted border-slate-400 pt-0.5 flex justify-between"><div className="h-2 w-4 bg-slate-200" /><div className="h-2 w-5 opacity-40" style={{ backgroundColor: accent }} /></div>
+                              </>
+                            ) : ly.id === "Landscape Theme 1" || ly.id === "Landscape Theme 2" ? (
+                              <>
+                                <div className="flex gap-1 items-center">
+                                  <div className="h-2 w-3 bg-slate-200" />
+                                  <div className="h-2 flex-1 border border-slate-300" />
+                                  <div className="h-2 flex-1 border border-slate-300" />
+                                </div>
+                                <div className="h-2.5 border border-slate-300" style={{ borderTopWidth: 2, borderTopColor: accent }} />
+                                <div className="grid grid-cols-2 gap-0.5"><div className="h-2 border border-slate-300" /><div className="h-2 border border-slate-300" /></div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="h-2 border border-slate-400 bg-slate-100" />
+                                <div className="grid grid-cols-2 gap-0.5"><div className="h-2 border border-slate-300" /><div className="h-2 border border-slate-300" /></div>
+                                <div className="h-2.5 border border-slate-300" style={{ borderTopWidth: 2, borderTopColor: accent }} />
+                              </>
+                            )}
+                          </div>
+                          <div className="leading-tight">{ly.id}</div>
+                          <div className="text-[9.5px] font-normal text-muted-foreground">{ly.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-10 gap-2 py-1">
+                    {PRINT_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Select color ${hex}`}
+                        onClick={() => setCfg((p) => ({ ...p, accent_color: hex }))}
+                        className={cn(
+                          "size-6 rounded-full border-2 transition-transform hover:scale-110",
+                          cfg.accent_color.toUpperCase() === hex.toUpperCase() ? "border-foreground ring-2 ring-primary/40" : "border-white shadow-sm",
+                        )}
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Panel>
+
+              <Panel title="Print company info / header">
+                <div className="grid gap-1.5">
+                  <label className="flex items-center justify-between gap-2 rounded border border-border/60 px-2.5 py-1.5 text-xs cursor-pointer">
+                    <span>Make Regular Printer Default</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.make_regular_default}
+                      onChange={(e) => setCfg((p) => ({ ...p, make_regular_default: e.target.checked, make_thermal_default: !e.target.checked }))}
+                      className="size-4 accent-primary"
+                    />
+                  </label>
+                  <ToggleRow label="Repeat header in all pages" k="repeat_header_all_pages" />
+                  <ToggleRow label="Company Name" k="show_company_name" />
+                  <ToggleRow label="Company Logo" k="show_company_logo" />
+                  <ToggleRow label="Address" k="show_company_address" />
+                  <ToggleRow label="Email" k="show_company_email" />
+                  <ToggleRow label="Phone Number" k="show_company_phone" />
+                  <ToggleRow label="GSTIN on Sale" k="show_company_gstin" />
+                  <ToggleRow label="Ship To section" k="show_ship_to" />
+                  <ToggleRow label="Transportation details" k="show_transport_details" />
+                  <ToggleRow label="Bank Details" k="show_bank_details" />
+                  <ToggleRow label="UPI / Payment QR Code" k="show_upi_qr" />
+                  {cfg.show_upi_qr ? (
+                    <div className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold flex items-center gap-1.5"><QrCode className="size-3.5 text-primary" /> Payment QR Source</span>
+                        <div className="inline-flex rounded border border-border bg-background p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setCfg((p) => ({ ...p, qr_mode: "upi" }))}
+                            className={cn("rounded px-2 py-0.5 font-medium", cfg.qr_mode === "upi" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+                          >
+                            UPI ID
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCfg((p) => ({ ...p, qr_mode: "image" }))}
+                            className={cn("rounded px-2 py-0.5 font-medium", cfg.qr_mode === "image" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+                          >
+                            QR Photo / URL
+                          </button>
+                        </div>
+                      </div>
+                      {cfg.qr_mode === "upi" ? (
+                        <div>
+                          <Input
+                            value={upiId}
+                            onChange={(e) => setUpiId(e.target.value)}
+                            placeholder="yourname@okaxis or merchant@upi"
+                            className="h-8 text-xs"
+                          />
+                          <p className="mt-1 text-[10.5px] text-muted-foreground">Auto-generates dynamic Scan &amp; Pay QR with each invoice amount.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <Input
+                            value={cfg.qr_image_url}
+                            onChange={(e) => setCfg((p) => ({ ...p, qr_image_url: e.target.value, qr_doc_id: null }))}
+                            placeholder="Paste GPay / PhonePe QR image URL (https://...)"
+                            className="h-8 text-xs"
+                          />
+                          <div className="flex items-center gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted">
+                              {qrUploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+                              {qrUploading ? "Uploading..." : "Upload QR Photo"}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                disabled={qrUploading}
+                                onChange={(e) => void handleUploadQrPhoto(e.target.files?.[0] ?? null)}
+                              />
+                            </label>
+                            {(cfg.qr_image_url || cfg.qr_doc_id) ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={() => {
+                                  setQrBlobPreview("");
+                                  setCfg((p) => ({ ...p, qr_image_url: "", qr_doc_id: null }));
+                                }}
+                              >
+                                <X className="size-3" /> Clear
+                              </Button>
+                            ) : null}
+                            {qrResolvedSrc ? (
+                              <img src={qrResolvedSrc} alt="Uploaded QR" className="ml-auto size-10 rounded border border-border bg-white object-contain p-0.5" />
+                            ) : null}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                  <ToggleRow label="Terms & Conditions" k="show_terms" />
+                  <ToggleRow label="Authorized Signatory block" k="show_signatory" />
+                </div>
+              </Panel>
+
+              <Panel title="Item table & totals">
+                <div className="grid gap-2">
+                  <label className="flex items-center justify-between text-xs">
+                    <span>Min no. of rows in item table</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={cfg.min_item_rows}
+                      onChange={(e) => setCfg((p) => ({ ...p, min_item_rows: Math.max(0, Number(e.target.value) || 0) }))}
+                      className="h-8 w-20 text-right"
+                    />
+                  </label>
+                  <ToggleRow label="HSN / SAC column" k="show_hsn_col" />
+                  <ToggleRow label="Total Item Quantity row" k="show_total_item_qty" />
+                  <ToggleRow label="Tax HSN Summary table" k="show_tax_summary" />
+                  <ToggleRow label="Received Amount" k="show_received_amount" />
+                  <ToggleRow label="Balance Amount" k="show_balance_amount" />
+                  <ToggleRow label="Previous & Current Balance" k="show_previous_balance" />
+                  <ToggleRow label="Amount in Words" k="show_amount_in_words" />
+                  <label className="flex items-center justify-between text-xs pt-1">
+                    <span>Amount in words format</span>
+                    <Select value={cfg.amount_words_format} onValueChange={(v) => setCfg((p) => ({ ...p, amount_words_format: v }))}>
+                      <SelectTrigger className="h-8 w-36"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Indian">Indian</SelectItem>
+                        <SelectItem value="International">International</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </div>
+              </Panel>
+            </>
+          ) : (
+            <Panel title="Thermal printer configuration">
+              <div className="space-y-3">
+                <label className="flex items-center justify-between gap-2 rounded border border-border/60 px-2.5 py-2 text-xs cursor-pointer">
+                  <span>Make Thermal Printer Default</span>
+                  <input
+                    type="checkbox"
+                    checked={cfg.make_thermal_default}
+                    onChange={(e) => setCfg((p) => ({ ...p, make_thermal_default: e.target.checked, make_regular_default: !e.target.checked }))}
+                    className="size-4 accent-primary"
+                  />
+                </label>
+
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-foreground/80">Roll paper width</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { k: "2 Inch", sub: "58mm" },
+                      { k: "3 Inch", sub: "68mm" },
+                      { k: "4 Inch", sub: "88mm" },
+                    ].map((sz) => (
+                      <button
+                        key={sz.k}
+                        type="button"
+                        onClick={() => setCfg((p) => ({ ...p, thermal_page_size: sz.k }))}
+                        className={cn(
+                          "rounded-md border px-2 py-2.5 text-center text-xs transition-colors",
+                          cfg.thermal_page_size === sz.k ? "border-primary bg-primary text-primary-foreground font-semibold" : "border-border bg-card hover:bg-muted",
+                        )}
+                      >
+                        <div>{sz.k}</div>
+                        <div className="text-[10px] opacity-80">{sz.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <ToggleRow label="Use Bold Text Styling" k="thermal_bold_text" />
+                <ToggleRow label="Show Company Header & GSTIN" k="show_company_gstin" />
+                <ToggleRow label="Show GST Breakdown" k="thermal_show_gst" />
+                <ToggleRow label="Show Received & Balance" k="show_received_amount" />
+                <ToggleRow label="Show Footer Thank-You Note" k="thermal_show_footer" />
+                <label className="flex items-center justify-between text-xs pt-1">
+                  <span>Extra blank lines at end</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={15}
+                    value={cfg.thermal_extra_lines}
+                    onChange={(e) => setCfg((p) => ({ ...p, thermal_extra_lines: Math.max(0, Number(e.target.value) || 0) }))}
+                    className="h-8 w-20 text-right"
+                  />
+                </label>
+              </div>
+            </Panel>
+          )}
+        </div>
+
+        <div className="lg:col-span-7 lg:sticky lg:top-4">
+          <Panel
+            title="Live bill preview"
+            description={tab === "regular" ? `${cfg.regular_layout} · ${cfg.accent_color}` : `Thermal Roll · ${cfg.thermal_page_size}`}
+            className="bg-muted/30"
+          >
+            {tab === "regular" ? (
+              <div className={cn("mx-auto rounded border border-border bg-white p-4 text-[10px] text-slate-900 shadow-sm", isLandscape ? "max-w-full" : "")}>
+                {/* ─── HEADER VARIANTS ─── */}
+                {isHeaderBanner ? (
+                  <>
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <div className="flex-1 px-4 py-2 text-center text-sm font-bold tracking-wider uppercase text-white" style={{ backgroundColor: accent }}>
+                        TAX INVOICE
+                      </div>
+                      {cfg.show_company_logo ? (
+                        <div className="flex h-10 w-16 items-center justify-center rounded border border-slate-200 bg-white p-1">
+                          <CompanyLogo className="h-full w-full" />
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="mb-2 border-b pb-2" style={{ borderColor: accent }}>
+                      {cfg.show_company_name ? <div className="text-sm font-bold" style={{ color: accent }}>{coName}</div> : null}
+                      {cfg.show_company_phone ? <div className="text-slate-600">Phone no.: {coPhone}</div> : null}
+                      {cfg.show_company_email ? <div className="text-slate-600">Email: {coEmail}</div> : null}
+                      {cfg.show_company_address ? <div className="text-slate-600">{coAddr}</div> : null}
+                      {cfg.show_company_gstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
+                    </div>
+                    <div className="mb-2 grid grid-cols-3 gap-2 text-[9.5px]">
+                      <div>
+                        <div className="font-bold mb-0.5" style={{ color: accent }}>Invoice No.: INV-DEC-2026-0001</div>
+                        <div>Invoice date: 27-12-2026</div>
+                        <div>Place of supply: 32-Kerala</div>
+                      </div>
+                      <div>
+                        <div className="font-bold mb-0.5" style={{ color: accent }}>Bill To:</div>
+                        <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
+                        <div className="text-slate-600">Mavoor Road, Calicut, Kerala</div>
+                        <div className="text-slate-600">GSTIN: 32VGVG7878V1Z5</div>
+                      </div>
+                      <div>
+                        {cfg.show_transport_details ? (
+                          <>
+                            <div className="font-bold mb-0.5" style={{ color: accent }}>Transportation Details:</div>
+                            <div>Transport Name: BlueDart Express</div>
+                            <div>Vehicle / Ref: KL-11-AB-7878</div>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  </>
+                ) : isGst1 ? (
+                  <>
+                    <div className="mb-1 text-center text-xs font-bold tracking-wide text-slate-800">Tax Invoice</div>
+                    <div className="mb-2 flex items-start justify-between border-b border-slate-200 pb-2">
+                      <div>
+                        {cfg.show_company_name ? <div className="text-sm font-bold text-slate-900">{coName}</div> : null}
+                        {cfg.show_company_address ? <div className="text-slate-600">{coAddr}</div> : null}
+                        <div className="text-slate-600">
+                          {cfg.show_company_phone ? `Ph: ${coPhone}` : ""} {cfg.show_company_gstin ? `· GSTIN: ${coGstin}` : ""}
+                        </div>
+                      </div>
+                      {cfg.show_company_logo ? (
+                        <div className="flex h-10 w-14 items-center justify-center rounded border border-slate-200 bg-white p-1">
+                          <CompanyLogo className="h-full w-full" />
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="mb-2 flex justify-between gap-4 text-[9.5px]">
+                      <div>
+                        <div className="font-bold">Bill To:</div>
+                        <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
+                        <div className="text-slate-600">Mavoor Road, Calicut · Contact: 9846000000</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-bold">Invoice Details</div>
+                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Date: 27-12-2026 · POS: 32-Kerala</div>
+                      </div>
+                    </div>
+                  </>
+                ) : isLandscape ? (
+                  <>
+                    <div className="mb-0 border border-b-0 border-slate-300 py-1 text-center text-xs font-bold tracking-wide">
+                      Tax Invoice <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[8.5px] font-medium text-slate-600">LANDSCAPE</span>
+                    </div>
+                    <div className="grid grid-cols-12 border border-b-0 border-slate-300 p-2 items-center">
+                      <div className="col-span-8 flex items-center gap-2.5">
+                        {cfg.show_company_logo ? (
+                          <div className="flex h-10 w-14 shrink-0 items-center justify-center rounded border border-slate-300 bg-white p-1">
+                            <CompanyLogo className="h-full w-full" />
+                          </div>
+                        ) : null}
+                        <div>
+                          {cfg.show_company_name ? <div className="text-sm font-bold">{coName}</div> : null}
+                          <div className="text-slate-600">
+                            {cfg.show_company_phone ? `Phone: ${coPhone}` : ""} {cfg.show_company_gstin ? `· GSTIN: ${coGstin}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="col-span-4 border-l border-slate-300 pl-2 text-[9.5px]">
+                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Date: 27-12-2026</div>
+                        <div>POS: 32-Kerala</div>
+                      </div>
+                    </div>
+                    <div className="mb-2 grid grid-cols-2 border border-slate-300 text-[9.5px]">
+                      <div className="border-r border-slate-300 p-1.5">
+                        <div className="font-bold">Bill To:</div>
+                        <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
+                        <div className="text-slate-600">Mavoor Road, Calicut · Ph: 9846000000</div>
+                      </div>
+                      <div className="p-1.5">
+                        <div className="font-bold">Ship To:</div>
+                        <div>{cfg.show_ship_to ? "Main Campus Store, Calicut, Kerala" : "Same as Bill To"}</div>
+                        {cfg.show_transport_details ? <div className="text-slate-600">Dispatch: By Hand · BlueDart</div> : null}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mb-1 text-center text-xs font-bold tracking-wide uppercase" style={{ color: accent }}>
+                      Tax Invoice
+                    </div>
+                    <div className="mb-0 flex items-start justify-between border border-slate-300 p-2">
+                      <div className="flex items-start gap-2.5">
+                        {cfg.show_company_logo ? (
+                          <div className="flex h-10 w-14 shrink-0 items-center justify-center rounded border border-slate-300 bg-white p-1">
+                            <CompanyLogo className="h-full w-full" />
+                          </div>
+                        ) : null}
+                        <div>
+                          {cfg.show_company_name ? <div className="text-sm font-bold" style={{ color: accent }}>{coName}</div> : null}
+                          {cfg.show_company_address ? <div className="text-slate-600">{coAddr}</div> : null}
+                          <div className="text-slate-600">
+                            {cfg.show_company_phone ? `Ph: ${coPhone}` : ""} {cfg.show_company_email ? `· ${coEmail}` : ""}
+                          </div>
+                          {cfg.show_company_gstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mb-2 grid grid-cols-2 border border-t-0 border-slate-300">
+                      <div className="border-r border-slate-300 p-2">
+                        <div className="font-bold mb-0.5">Bill To:</div>
+                        <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
+                        <div>Mavoor Road, Calicut, Kerala</div>
+                        <div>Ph: 9846000000 · GSTIN: 32VGVG7878V1Z5</div>
+                        {cfg.show_ship_to ? <div className="mt-1 border-t border-slate-200 pt-1 text-slate-600">Ship To: Main Campus Store</div> : null}
+                      </div>
+                      <div className="p-2">
+                        <div className="font-bold mb-0.5">Invoice Details:</div>
+                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Date: 27-12-2026 · Place of Supply: 32-Kerala</div>
+                        {cfg.show_transport_details ? <div>Dispatch: By Hand · Carrier: BlueDart</div> : null}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* ─── ITEMS TABLE ─── */}
+                <table className={cn("mb-2 w-full border-collapse text-[9.5px]", isGst1 ? "border-b border-slate-300" : "border border-slate-300")}>
+                  <thead>
+                    <tr
+                      className={cn(isHeaderBanner || isGst1 ? "text-white" : "bg-slate-100 text-slate-900 font-bold")}
+                      style={isHeaderBanner || isGst1 ? { backgroundColor: accent } : undefined}
+                    >
+                      <th className={cn("p-1 text-left", !isGst1 && "border border-slate-300")}>#</th>
+                      <th className={cn("p-1 text-left", !isGst1 && "border border-slate-300")}>Item name</th>
+                      {cfg.show_hsn_col ? <th className={cn("p-1 text-left", !isGst1 && "border border-slate-300")}>HSN/SAC</th> : null}
+                      <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Qty</th>
+                      <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Rate</th>
+                      <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>GST</th>
+                      <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className={cn("p-1", !isGst1 && "border border-slate-300")}>1</td>
+                      <td className={cn("p-1 font-medium", !isGst1 && "border border-slate-300")}>Printed RFID Student ID Card</td>
+                      {cfg.show_hsn_col ? <td className={cn("p-1", !isGst1 && "border border-slate-300")}>3926</td> : null}
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>100</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹25.00</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>18%</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹2,950.00</td>
+                    </tr>
+                    <tr>
+                      <td className={cn("p-1", !isGst1 && "border border-slate-300")}>2</td>
+                      <td className={cn("p-1 font-medium", !isGst1 && "border border-slate-300")}>Satin Printed Lanyard</td>
+                      {cfg.show_hsn_col ? <td className={cn("p-1", !isGst1 && "border border-slate-300")}>6307</td> : null}
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>100</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹10.00</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>12%</td>
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹1,120.00</td>
+                    </tr>
+                    {Array.from({ length: emptyPreviewRows }).map((_, idx) => (
+                      <tr key={idx}>
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")}>&nbsp;</td>
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                        {cfg.show_hsn_col ? <td className={cn("p-1", !isGst1 && "border border-slate-300")} /> : null}
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                      </tr>
+                    ))}
+                    {cfg.show_total_item_qty ? (
+                      <tr className={cn("font-semibold", isHeaderBanner ? "text-white" : "bg-slate-50")} style={isHeaderBanner ? { backgroundColor: accent } : undefined}>
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} colSpan={cfg.show_hsn_col ? 3 : 2}>Total</td>
+                        <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>200</td>
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} colSpan={2} />
+                        <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹4,070.00</td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+
+                {/* ─── BOTTOM VARIANTS ─── */}
+                {isLandscape1 ? (
+                  <>
+                    <div className="mb-2 border border-slate-300 text-[9px] divide-y divide-slate-300">
+                      <div className="grid grid-cols-4 divide-x divide-slate-300">
+                        <div className="p-1">Sub Total: <b>₹3,500</b></div>
+                        <div className="p-1">Tax: <b>₹570</b></div>
+                        <div className="p-1 col-span-2">Total: <b>₹4,070.00</b> {cfg.show_amount_in_words ? "(Four Thousand Seventy Only)" : ""}</div>
+                      </div>
+                      <div className="grid grid-cols-3 divide-x divide-slate-300">
+                        {cfg.show_received_amount ? <div className="p-1">Received: ₹2,000.00</div> : null}
+                        {cfg.show_balance_amount ? <div className="p-1">Balance: ₹2,070.00</div> : null}
+                        {cfg.show_previous_balance ? <div className="p-1">Curr Bal: ₹3,570.00</div> : null}
+                      </div>
+                    </div>
+                    <div className="mb-2 grid grid-cols-12 border border-slate-300 text-[9px]">
+                      <div className="col-span-7 border-r border-slate-300 p-1">
+                        {cfg.show_tax_summary ? "HSN/SAC Summary · 3926 (CGST ₹225 + SGST ₹225) · 6307 (CGST ₹60 + SGST ₹60)" : "Tax details hidden"}
+                      </div>
+                      <div className="col-span-5 p-1.5">
+                        {cfg.show_bank_details ? (
+                          <div className="flex items-center gap-2">
+                            {cfg.show_upi_qr && qrResolvedSrc ? <img src={qrResolvedSrc} alt="QR" className="size-9 rounded border border-slate-200 object-contain" /> : null}
+                            <div>
+                              <div className="font-semibold">Bank {cfg.show_upi_qr ? `· ${upiId || "UPI QR"}` : "& Details"}</div>
+                              <div className="text-slate-600">{bankTxt}</div>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </>
+                ) : isLandscape2 ? (
+                  <div className="mb-2 grid grid-cols-12 gap-2 text-[9px]">
+                    <div className="col-span-7 border border-slate-300 p-1.5">
+                      {cfg.show_tax_summary ? (
+                        <>
+                          <div className="font-semibold mb-1">HSN/SAC Tax Breakdown</div>
+                          <div>3926: Taxable ₹2,500 · CGST 9% ₹225 · SGST 9% ₹225</div>
+                          <div>6307: Taxable ₹1,000 · CGST 6% ₹60 · SGST 6% ₹60</div>
+                        </>
+                      ) : "Tax breakdown disabled"}
+                    </div>
+                    <div className="col-span-5 border border-slate-300 p-1.5 space-y-0.5">
+                      <div className="flex justify-between font-bold"><span>Total</span><span>₹4,070.00</span></div>
+                      {cfg.show_amount_in_words ? <div className="text-slate-600">Four Thousand Seventy Rupees Only</div> : null}
+                      {cfg.show_received_amount ? <div className="flex justify-between"><span>Received</span><span>₹2,000.00</span></div> : null}
+                      {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                    </div>
+                  </div>
+                ) : isGst1 ? (
+                  <>
+                    <div className="mb-2 grid grid-cols-12 gap-4 text-[9.5px]">
+                      <div className="col-span-7 space-y-1.5">
+                        {cfg.show_amount_in_words ? (
+                          <div><div className="font-semibold">Invoice Amount In Words</div><div className="text-slate-600">Four Thousand Seventy Rupees Only</div></div>
+                        ) : null}
+                        {cfg.show_terms ? (
+                          <div><div className="font-semibold">Terms and Conditions</div><div className="text-slate-600">{termsTxt}</div></div>
+                        ) : null}
+                      </div>
+                      <div className="col-span-5 space-y-0.5">
+                        <div className="flex justify-between"><span>Sub Total</span><span>₹3,500.00</span></div>
+                        <div className="flex justify-between"><span>CGST + SGST</span><span>₹570.00</span></div>
+                        <div className="flex justify-between px-1.5 py-0.5 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>₹4,070.00</span></div>
+                        {cfg.show_received_amount ? <div className="flex justify-between"><span>Received</span><span>₹2,000.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-12 border-t border-dotted border-slate-400 pt-2 text-[9px]">
+                      <div className="col-span-8 flex items-center gap-2">
+                        {cfg.show_upi_qr ? (
+                          qrResolvedSrc ? (
+                            <img src={qrResolvedSrc} alt="QR" className="size-10 rounded border border-slate-200 object-contain" />
+                          ) : (
+                            <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[8px] font-bold text-white">
+                              UPI PAY NOW{upiId ? ` · ${upiId}` : ""}
+                            </span>
+                          )
+                        ) : null}
+                        {cfg.show_bank_details ? <div><span className="font-semibold">Pay To:</span> {bankTxt}</div> : null}
+                      </div>
+                      <div className="col-span-4 text-right">
+                        {cfg.show_signatory ? <><div className="font-semibold">For : {coName}</div><div className="mt-4 font-semibold">Authorized Signatory</div></> : null}
+                      </div>
+                    </div>
+                  </>
+                ) : isHeaderBanner ? (
+                  <div className="grid grid-cols-12 gap-3 text-[9.5px]">
+                    <div className="col-span-7 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        {cfg.show_upi_qr ? (
+                          qrResolvedSrc ? (
+                            <img src={qrResolvedSrc} alt="QR" className="size-11 rounded border border-slate-200 object-contain" />
+                          ) : (
+                            <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[8px] font-bold text-white">
+                              UPI PAY NOW{upiId ? ` · ${upiId}` : ""}
+                            </span>
+                          )
+                        ) : null}
+                        {cfg.show_bank_details ? <div><div className="font-bold" style={{ color: accent }}>Pay To:</div><div className="text-slate-600">{bankTxt}</div></div> : null}
+                      </div>
+                      {cfg.show_amount_in_words ? (
+                        <div><div className="font-bold" style={{ color: accent }}>Invoice Amount In Words</div><div>Four Thousand Seventy Rupees Only</div></div>
+                      ) : null}
+                      {cfg.show_terms ? (
+                        <div><div className="font-bold" style={{ color: accent }}>Terms and Conditions</div><div className="text-slate-600">{termsTxt}</div></div>
+                      ) : null}
+                    </div>
+                    <div className="col-span-5">
+                      <div className="border border-slate-300 text-[9.5px]">
+                        <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>Sub Total</span><span>₹3,500.00</span></div>
+                        <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>GST Total</span><span>₹570.00</span></div>
+                        <div className="flex justify-between px-2 py-1 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>₹4,070.00</span></div>
+                        {cfg.show_received_amount ? <div className="flex justify-between border-t border-slate-200 px-2 py-0.5"><span>Received</span><span>₹2,000.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between border-t border-slate-200 px-2 py-0.5"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                      </div>
+                      {cfg.show_signatory ? <div className="mt-4 text-right font-semibold">For {coName} · Authorized Signatory</div> : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mb-2 grid grid-cols-12 gap-2">
+                    <div className="col-span-7 space-y-1.5">
+                      {cfg.show_tax_summary ? (
+                        <table className="w-full border-collapse border border-slate-300 text-[9px]">
+                          <thead>
+                            <tr className="bg-slate-100 font-bold text-slate-900">
+                              <th className="border border-slate-300 p-1 text-left">Tax</th>
+                              <th className="border border-slate-300 p-1 text-right">Taxable</th>
+                              <th className="border border-slate-300 p-1 text-right">CGST</th>
+                              <th className="border border-slate-300 p-1 text-right">SGST</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td className="border border-slate-300 p-1">GST 18%</td>
+                              <td className="border border-slate-300 p-1 text-right">₹2,500</td>
+                              <td className="border border-slate-300 p-1 text-right">₹225</td>
+                              <td className="border border-slate-300 p-1 text-right">₹225</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      ) : null}
+                      {cfg.show_amount_in_words ? (
+                        <div className="border border-slate-300 p-1.5">
+                          <span className="font-semibold">Amount in Words ({cfg.amount_words_format}):</span> Four Thousand Seventy Rupees Only
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="col-span-5 border border-slate-300">
+                      <div className="border-b border-slate-300 bg-slate-100 px-2 py-1 font-bold text-slate-900">Amounts</div>
+                      <div className="divide-y divide-slate-200 px-2 text-[9.5px]">
+                        <div className="flex justify-between py-0.5 font-bold"><span>Total</span><span>₹4,070.00</span></div>
+                        {cfg.show_received_amount ? <div className="flex justify-between py-0.5"><span>Received</span><span>₹2,000.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between py-0.5"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                        {cfg.show_previous_balance ? (
+                          <>
+                            <div className="flex justify-between py-0.5 text-slate-500"><span>Previous Balance</span><span>₹1,500.00</span></div>
+                            <div className="flex justify-between py-0.5 font-semibold"><span>Current Balance</span><span>₹3,570.00</span></div>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {(isTally || isLandscape) ? (
+                  <div className="grid grid-cols-3 border border-slate-300 text-[9px]">
+                    <div className="border-r border-slate-300 p-2">
+                      {cfg.show_bank_details || cfg.show_upi_qr ? (
+                        <div className="flex items-start gap-2">
+                          {cfg.show_upi_qr && qrResolvedSrc ? (
+                            <img src={qrResolvedSrc} alt="Payment QR" className="size-11 shrink-0 rounded border border-slate-200 object-contain" />
+                          ) : cfg.show_upi_qr ? (
+                            <div className="flex size-10 shrink-0 items-center justify-center rounded border border-dashed border-slate-400 text-[8px] font-bold text-slate-600">UPI QR</div>
+                          ) : null}
+                          <div>
+                            {cfg.show_bank_details ? (
+                              <>
+                                <div className="font-semibold mb-0.5">Bank Details</div>
+                                <div className="text-slate-600">{bankTxt}</div>
+                              </>
+                            ) : null}
+                            {cfg.show_upi_qr && upiId && cfg.qr_mode === "upi" ? <div className="text-[8.5px] font-medium text-emerald-700">UPI: {upiId}</div> : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="border-r border-slate-300 p-2">
+                      {cfg.show_terms ? (
+                        <>
+                          <div className="font-semibold mb-0.5">Terms &amp; Conditions</div>
+                          <div className="text-slate-600">{termsTxt}</div>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="p-2 text-center">
+                      {cfg.show_signatory ? (
+                        <>
+                          <div className="font-semibold">For {coName}</div>
+                          <div className="mt-5 border-t border-dashed border-slate-400 pt-1 font-semibold">Authorized Signatory</div>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  "mx-auto border border-dashed border-slate-400 bg-white p-3 text-slate-900 shadow-sm",
+                  cfg.thermal_page_size === "2 Inch" ? "max-w-[215px] text-[10px]" : cfg.thermal_page_size === "4 Inch" ? "max-w-[330px] text-xs" : "max-w-[260px] text-[11px]",
+                  cfg.thermal_bold_text ? "font-sans" : "font-mono",
+                )}
+              >
+                <div className="text-center">
+                  {cfg.show_company_logo ? <CompanyLogo className="mx-auto mb-1 h-8 w-8" /> : null}
+                  {cfg.show_company_name ? <div className="font-bold text-sm">{coName}</div> : null}
+                  <div>Ph: {coPhone}</div>
+                  {cfg.show_company_gstin ? <div>GSTIN: {coGstin}</div> : null}
+                </div>
+                <div className="my-1.5 border-t border-dashed border-slate-400" />
+                <div className="text-center font-bold">TAX INVOICE</div>
+                <div>Bill To: Classic Enterprises</div>
+                <div className="flex justify-between"><span>No: INV-DEC-2026-0001</span><span>27/12/2026</span></div>
+                <div className="my-1.5 border-t border-dashed border-slate-400" />
+                <div className="flex justify-between font-bold border-b border-dotted border-slate-300 pb-0.5">
+                  <span>Item</span><span>Qty</span><span>Amt</span>
+                </div>
+                <div className="flex justify-between py-0.5"><span>1. RFID ID Card</span><span>100</span><span>₹2,950</span></div>
+                <div className="flex justify-between py-0.5"><span>2. Satin Lanyard</span><span>100</span><span>₹1,120</span></div>
+                <div className="my-1.5 border-t border-dashed border-slate-400" />
+                {cfg.thermal_show_gst ? <div className="flex justify-between"><span>GST Tax:</span><span>₹570.00</span></div> : null}
+                <div className="flex justify-between font-bold text-sm"><span>Total:</span><span>₹4,070.00</span></div>
+                {cfg.show_received_amount ? <div className="flex justify-between"><span>Received:</span><span>₹2,000.00</span></div> : null}
+                {cfg.show_received_amount ? <div className="flex justify-between"><span>Balance:</span><span>₹2,070.00</span></div> : null}
+                {cfg.show_upi_qr ? (
+                  <div className="mt-2 flex flex-col items-center">
+                    {qrResolvedSrc ? (
+                      <img src={qrResolvedSrc} alt="Payment QR" className="size-16 rounded border border-slate-200 object-contain" />
+                    ) : (
+                      <div className="flex size-14 items-center justify-center rounded border border-dashed border-slate-400 text-[9px] font-bold">
+                        {upiId ? "UPI QR" : "QR"}
+                      </div>
+                    )}
+                    <div className="mt-0.5 text-[9px] font-bold">SCAN &amp; PAY{upiId && cfg.qr_mode === "upi" ? ` (${upiId})` : ""}</div>
+                  </div>
+                ) : null}
+                {cfg.thermal_show_footer ? (
+                  <>
+                    <div className="my-1.5 border-t border-dashed border-slate-400" />
+                    <div className="text-center text-[10px]">{termsTxt}</div>
+                  </>
+                ) : null}
+              </div>
+            )}
+          </Panel>
+        </div>
+      </div>
     </>
   );
 }

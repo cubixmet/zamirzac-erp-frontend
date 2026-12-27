@@ -8,7 +8,7 @@ export type Supplier = { id: string; name: string; city: string; gstin: string; 
 export const suppliers: Supplier[] = [];
 
 export type ItemType = "Raw Material" | "Finished Good" | "Consumable" | "Service";
-export type Item = { code: string; name: string; category: string; type: ItemType; unit: string; hsnCode?: string; purchase: number; sell: number; minSell: number; tax: number; min: number; max: number; stock: number; status: "Active" | "Inactive"; lastMovedDays: number; warehouse: string; salesQty: number; purchaseQty: number; productionQty: number; salesFreq: number; ageDays: number; expiry?: string; supplierId?: string };
+export type Item = { code: string; name: string; aliases?: string | undefined; autoReorderEnabled?: boolean | undefined; reorderQuantity?: number | undefined; category: string; type: ItemType; unit: string; hsnCode?: string; purchase: number; sell: number; minSell: number; tax: number; min: number; max: number; stock: number; status: "Active" | "Inactive"; lastMovedDays: number; warehouse: string; salesQty: number; purchaseQty: number; productionQty: number; salesFreq: number; ageDays: number; expiry?: string; supplierId?: string };
 export const items: Item[] = [];
 
 export const stockStatus = (i: Item): "Out of stock" | "Low" | "Overstock" | "Dead" | "Healthy" | "—" =>
@@ -37,7 +37,7 @@ export const pTotals = (lines: PLine[]) => {
   return { gross, discount: gross - sub, sub, tax, total: Math.round(sub + tax) };
 };
 
-export type PO = { id: string; backendId?: number; supplierId: string; supplier: string; date: string; iso: string; expected: string; lines: PLine[]; total: number; status: "Draft" | "Sent" | "Partially Received" | "Received" | "Cancelled"; notes: string; attachments: number };
+export type PO = { id: string; backendId?: number; orderMode?: "RFQ" | "Priced" | undefined; supplierId: string; supplier: string; supplierEmail?: string | undefined; supplierPhone?: string | undefined; date: string; iso: string; expected: string; lines: PLine[]; total: number; status: "Draft" | "Sent" | "Partially Received" | "Received" | "Cancelled"; notes: string; attachments: number };
 export const purchaseOrders: PO[] = [];
 
 export type Bill = { id: string; backendId?: number; supplierBillNo: string; supplierId: string; supplier: string; gstin: string; date: string; iso: string; due: string; po: string; lines: PLine[]; total: number; paid: number; balance: number; payment: "Paid" | "Partial" | "Pending" | "Overdue"; stage: "Draft" | "Under review" | "Confirmed" | "Posted"; source: "Manual" | "AI extracted" };

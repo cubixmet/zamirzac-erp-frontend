@@ -334,6 +334,14 @@ export function SalesInvoices() {
             },
           },
           {
+            label: "Download Thermal Receipt PDF",
+            icon: <Printer className="size-4" />,
+            onClick: (i) => {
+              const targetId = i.backendId || i.id;
+              void downloadAuthedFile(`/sales/invoices/${targetId}/pdf/?paper=thermal`, `${i.id}_thermal.pdf`, `Downloading ${i.id} Thermal POS PDF...`);
+            },
+          },
+          {
             label: "Email invoice",
             icon: <Send className="size-4" />,
             onClick: async (i) => {
@@ -1443,6 +1451,7 @@ export function InvoiceDetail({ id }: { id: string }) {
   const [paperSize, setPaperSize] = useState<PaperSize>("A4");
   const [showPrevBalance, setShowPrevBalance] = useState<boolean>(true);
   const [bizSettings, setBizSettings] = useState<Record<string, any>>({});
+  const [printSettings, setPrintSettings] = useState<Record<string, any>>({});
 
   const loadInvoiceAttachments = (invoiceObj: any) => {
     Promise.all([
@@ -1485,6 +1494,14 @@ export function InvoiceDetail({ id }: { id: string }) {
         if (b && typeof b === "object") {
           setBizSettings(b);
           if (b["default_paper_size"] === "A5") setPaperSize("A5");
+        }
+      })
+      .catch(() => {});
+    settingsApi.getSection("print")
+      .then((p) => {
+        if (p && typeof p === "object") {
+          setPrintSettings(p);
+          if (p["make_thermal_default"]) setPaperSize("THERMAL");
         }
       })
       .catch(() => {});
@@ -1607,14 +1624,14 @@ export function InvoiceDetail({ id }: { id: string }) {
             <Switch checked={showPrevBalance} onCheckedChange={setShowPrevBalance} aria-label="Show previous balance" />
           </label>
           <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
-            {(["A4", "A5"] as PaperSize[]).map((sz) => (
+            {(["A4", "A5", "THERMAL"] as PaperSize[]).map((sz) => (
               <button
                 key={sz}
                 type="button"
                 onClick={() => setPaperSize(sz)}
                 className={paperSize === sz ? "rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground" : "rounded px-2 py-0.5 text-muted-foreground"}
               >
-                {sz}
+                {sz === "THERMAL" ? "Thermal" : sz}
               </button>
             ))}
           </div>
@@ -1649,6 +1666,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                   extraField5: inv.extra_field_5 || "",
                 },
                 bizSettings,
+                printSettings,
                 attachments: invAttachments,
                 extraMeta: [
                   ["Status", String(inv.status || "")],
@@ -1658,7 +1676,7 @@ export function InvoiceDetail({ id }: { id: string }) {
               })
             }
           >
-            <Printer className="size-4" /> Print ({paperSize})
+            <Printer className="size-4" /> Print ({paperSize === "THERMAL" ? "Thermal" : paperSize})
           </Button>
           <Button
             variant="outline"
@@ -1667,11 +1685,11 @@ export function InvoiceDetail({ id }: { id: string }) {
               void downloadAuthedFile(
                 `/sales/invoices/${inv.id}/pdf/?paper=${paperSize.toLowerCase()}&show_previous_balance=${showPrevBalance}`,
                 `${inv.code}_${paperSize}.pdf`,
-                `Downloading ${inv.code} (${paperSize}) PDF...`,
+                `Downloading ${inv.code} (${paperSize === "THERMAL" ? "Thermal" : paperSize}) PDF...`,
               )
             }
           >
-            <Download className="size-4" /> PDF ({paperSize})
+            <Download className="size-4" /> PDF ({paperSize === "THERMAL" ? "Thermal" : paperSize})
           </Button>
           <Button
             variant="outline"

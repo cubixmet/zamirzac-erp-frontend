@@ -188,6 +188,9 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
           const mapped = itemList.map((i: any) => ({
             code: i.code,
             name: i.name,
+            aliases: i.aliases || "",
+            autoReorderEnabled: Boolean(i.auto_reorder_enabled),
+            reorderQuantity: Number(i.reorder_quantity) || 0,
             type: (i.item_type || "Raw Material") as Item["type"],
             category: i.category_name || "General",
             unit: i.uom_code || "Nos",
@@ -268,7 +271,10 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
       min_selling_price: Number(data["Minimum selling price (₹)"]) || 0,
       default_tax_rate: (parseTaxRate(taxVal)).toFixed(2),
       hsn_code: String(data["HSN / SAC Code"] || "").trim().toUpperCase(),
+      aliases: String(data["Alternate names (comma separated)"] || "").trim(),
       min_stock_alert: Number(data["Minimum stock level"]) || 0,
+      reorder_quantity: Number(data["Default reorder qty"]) || 0,
+      auto_reorder_enabled: String(data["Auto-reorder alert"] ?? "No") === "Yes",
       status: data["Status"] || "Active",
       is_active: data["Status"] !== "Inactive",
     };
@@ -351,14 +357,14 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{(["Raw Material", "Finished Good", "Consumable", "Service"] as const).map((t) => (
           <div key={t} className="flex items-center justify-between rounded-lg border border-border bg-card p-3"><TypeBadge type={t} /><span className="text-lg font-semibold tabular">{items.filter((i) => i.type === t).length}</span></div>))}</div>
       )}
-      <DataTable rows={rows} getId={(i) => i.code} entity="product" createLabel="New product" search={(i) => `${i.code} ${i.name} ${i.category}`} searchPlaceholder="Search name, SKU, category"
+      <DataTable rows={rows} getId={(i) => i.code} entity="product" createLabel="New product" search={(i) => `${i.code} ${i.name} ${i.aliases || ""} ${i.category}`} searchPlaceholder="Search name, alias, SKU, category"
         filters={[...(preset ? [] : [{ label: "Types", get: (i: Item) => i.type }]), { label: "Categories", get: (i: Item) => i.category }, { label: "Stock status", get: (i: Item) => stockStatus(i) }, { label: "Statuses", get: (i: Item) => i.status }]}
         removeLabel="Delete"
         onSave={handleSave}
         onDelete={handleDelete}
         extraActions={[{ label: "Archive", onClick: (i) => toast.success(`${i.name} archived`) }]}
         columns={[
-          { key: "name", header: "Product", sort: (i) => i.name, render: (i) => <div><p className="font-medium">{i.name}</p><p className="font-mono text-xs text-muted-foreground">{i.code}</p></div> },
+          { key: "name", header: "Product", sort: (i) => i.name, render: (i) => <div><p className="font-medium">{i.name}</p><p className="font-mono text-xs text-muted-foreground">{i.code}{i.aliases ? ` · ${i.aliases}` : ""}</p></div> },
           ...(preset ? [] : [{ key: "type", header: "Type", sort: (i: Item) => i.type, render: (i: Item) => <TypeBadge type={i.type} /> }]),
           { key: "cat", header: "Category", sort: (i) => i.category, render: (i) => i.category },
           { key: "unit", header: "Unit", render: (i) => i.unit },
@@ -378,9 +384,10 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
           { key: "minlvl", header: "Min. level", align: "right", render: (i) => i.type === "Service" ? <M>—</M> : qty(i.min) },
           stockCol, statusCol,
         ]}
-        detail={(i) => <DetailGrid items={[["Name", i.name], ["SKU", i.code], ["Type", <TypeBadge key="t" type={i.type} />], ["Category", i.category], ["Unit", i.unit], ["HSN / SAC", i.hsnCode || "—"], ["Purchase price", inr(i.purchase)], ["Default selling price", i.sell ? inr(i.sell) : "—"], ["Minimum selling price", i.sell ? inr(i.minSell) : "—"], ["GST rate", `${i.tax}%`], ["Minimum stock level", qty(i.min, i.unit)], ["Current stock", qty(i.stock, i.unit)], ["Warehouse", i.warehouse], ...(i.type === "Raw Material" ? [["Used in", ((i as any).usedIn && (i as any).usedIn.length > 0 ? (i as any).usedIn.join(", ") : usedIn(i.code).join(", ")) || "—"] as [string, string]] : []), ...(i.expiry ? [["Expiry", i.expiry] as [string, string]] : [])]} />}
+        detail={(i) => <DetailGrid items={[["Name", i.name], ["Aliases", i.aliases || "—"], ["SKU", i.code], ["Type", <TypeBadge key="t" type={i.type} />], ["Category", i.category], ["Unit", i.unit], ["HSN / SAC", i.hsnCode || "—"], ["Purchase price", inr(i.purchase)], ["Default selling price", i.sell ? inr(i.sell) : "—"], ["Minimum selling price", i.sell ? inr(i.minSell) : "—"], ["GST rate", `${i.tax}%`], ["Minimum stock level", qty(i.min, i.unit)], ["Auto reorder", i.autoReorderEnabled ? `Yes (Suggest ${i.reorderQuantity || "Auto"} ${i.unit})` : "No"], ["Current stock", qty(i.stock, i.unit)], ["Warehouse", i.warehouse], ...(i.type === "Raw Material" ? [["Used in", ((i as any).usedIn && (i as any).usedIn.length > 0 ? (i as any).usedIn.join(", ") : usedIn(i.code).join(", ")) || "—"] as [string, string]] : []), ...(i.expiry ? [["Expiry", i.expiry] as [string, string]] : [])]} />}
         form={(i) => <FormGrid fields={[
           { label: "Product name", value: i?.name, wide: true },
+          { label: "Alternate names (comma separated)", value: i?.aliases ?? "", wide: true, required: false },
           { label: "SKU", value: i?.code },
           { label: "Product type", value: i?.type ?? preset, options: ["Raw Material", "Finished Good", "Consumable", "Service"] },
           { label: "Category", value: i?.category, options: categoryOptions },
@@ -391,6 +398,8 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
           { label: "Minimum selling price (₹)", value: i?.minSell, type: "number" },
           { label: "GST rate", value: i ? `${i.tax}%` : "18%", options: ["0%", "5%", "12%", "18%", "28%"] },
           { label: "Minimum stock level", value: i?.min, type: "number" },
+          { label: "Default reorder qty", value: i?.reorderQuantity ?? 0, type: "number", required: false },
+          { label: "Auto-reorder alert", value: i?.autoReorderEnabled ? "Yes" : "No", options: ["No", "Yes"], required: false },
           ...(!i ? [
             { label: "Opening stock qty", value: 0, type: "number", required: false },
             ...(branches.length ? [{ label: "Opening warehouse", value: branches[0]?.name, options: branches.map((b) => b.name), required: false }] : []),
@@ -1046,13 +1055,17 @@ export function StockTransfers() {
   const [toBranch, setToBranch] = useState("");
   const [quantity, setQuantity] = useState(0);
   const [unitValue, setUnitValue] = useState(0);
+  const [transferDate, setTransferDate] = useState(new Date().toISOString().slice(0, 10));
   const [partyName, setPartyName] = useState("");
+  const [contactPerson, setContactPerson] = useState("");
   const [partyPhone, setPartyPhone] = useState("");
   const [partyGstin, setPartyGstin] = useState("");
   const [partyAddress, setPartyAddress] = useState("");
+  const [loanReason, setLoanReason] = useState("");
   const [expectedReturnDate, setExpectedReturnDate] = useState("");
   const [notes, setNotes] = useState("");
   const [paperSize, setPaperSize] = useState<"A4" | "A5">("A4");
+  const [returningId, setReturningId] = useState<number | null>(null);
 
   const loadData = () => {
     setLoading(true);
@@ -1113,9 +1126,13 @@ export function StockTransfers() {
     try {
       const payload: Record<string, any> = {
         transfer_type: transferType,
+        transfer_date: transferDate || new Date().toISOString().slice(0, 10),
         item: itemCode,
         quantity,
         unit_value: unitValue || 0,
+        contact_person: contactPerson.trim(),
+        party_phone: partyPhone.trim(),
+        loan_reason: loanReason.trim(),
         notes,
       };
       if (transferType === "Internal") {
@@ -1124,14 +1141,12 @@ export function StockTransfers() {
       } else if (transferType === "Loan Out") {
         payload["from_branch"] = fromBranch;
         payload["party_name"] = partyName.trim();
-        payload["party_phone"] = partyPhone.trim();
         payload["party_gstin"] = partyGstin.trim().toUpperCase();
         payload["party_address"] = partyAddress.trim();
         if (expectedReturnDate) payload["expected_return_date"] = expectedReturnDate;
       } else {
         payload["to_branch"] = toBranch || fromBranch;
         payload["party_name"] = partyName.trim();
-        payload["party_phone"] = partyPhone.trim();
         payload["party_gstin"] = partyGstin.trim().toUpperCase();
         payload["party_address"] = partyAddress.trim();
         if (expectedReturnDate) payload["expected_return_date"] = expectedReturnDate;
@@ -1142,9 +1157,12 @@ export function StockTransfers() {
       setQuantity(0);
       setNotes("");
       setPartyName("");
+      setContactPerson("");
       setPartyPhone("");
       setPartyGstin("");
       setPartyAddress("");
+      setLoanReason("");
+      setExpectedReturnDate("");
       loadData();
     } catch (err: any) {
       toast.error(err?.message || "Failed to record stock transfer");
@@ -1152,6 +1170,21 @@ export function StockTransfers() {
       setSaving(false);
     }
   };
+
+  const handleRecordReturn = async (t: any) => {
+    setReturningId(t.id);
+    try {
+      await api.post(`/catalog/transfers/${t.id}/record-return/`, {});
+      toast.success(`Returned pending stock for ${t.code}`);
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to record return");
+    } finally {
+      setReturningId(null);
+    }
+  };
+
+  const overdueLoans = transfersList.filter((t) => t.is_overdue && Number(t.remaining_return_quantity || 0) > 0);
 
   return (
     <>
@@ -1178,6 +1211,40 @@ export function StockTransfers() {
           </div>
         }
       />
+
+      {overdueLoans.length > 0 ? (
+        <Panel
+          title={`Overdue loan returns (${overdueLoans.length})`}
+          description="External company stock loans that have reached or passed their expected return date"
+          className="mb-4 border-destructive/40 bg-destructive/5"
+          bodyClassName="p-0"
+        >
+          <ul className="divide-y divide-border">
+            {overdueLoans.map((loan) => (
+              <li key={loan.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium text-foreground">
+                    {loan.code} · {loan.item_name} ({Number(loan.remaining_return_quantity)} {loan.uom_code} due)
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Partner: {loan.party_name}{loan.contact_person ? ` · ${loan.contact_person}` : ""}{loan.party_phone ? ` (${loan.party_phone})` : ""} · Due {loan.expected_return_date}
+                    {loan.overdue_days > 0 ? ` (${loan.overdue_days}d overdue)` : " (Due today)"}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={returningId === loan.id}
+                  onClick={() => void handleRecordReturn(loan)}
+                >
+                  <RotateCcw className="size-3.5" />
+                  {returningId === loan.id ? "Returning..." : "Record Return"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
@@ -1258,50 +1325,73 @@ export function StockTransfers() {
                 </span>
               ),
             },
-            { key: "user", header: "By", render: (t) => t.created_by_name || "System" },
-            { key: "st", header: "Status", render: (t) => <StatusBadge status={t.status} /> },
+            { key: "user", header: "By / Contact", render: (t) => t.contact_person || t.created_by_name || "System" },
+            {
+              key: "st",
+              header: "Status",
+              render: (t) => t.is_overdue ? <StatusBadge status="Overdue Return" /> : <StatusBadge status={t.status} />,
+            },
           ]}
           detail={(t) => (
-            <DetailGrid
-              items={[
-                ["Reference", t.code],
-                ["Type", t.transfer_type || "Internal"],
-                ["Item", `${t.item_name} (${t.item_code})`],
-                ["Quantity", `${t.quantity} ${t.uom_code}`],
-                ["Unit Value", t.unit_value ? `₹${Number(t.unit_value).toLocaleString("en-IN")}` : "—"],
-                ["From", t.from_branch_name || t.party_name || "—"],
-                ["To", t.to_branch_name || t.party_name || "—"],
-                ...(t.party_name ? [["External Company", `${t.party_name}${t.party_phone ? ` (${t.party_phone})` : ""}`] as [string, string]] : []),
-                ...(t.expected_return_date ? [["Expected Return", t.expected_return_date] as [string, string]] : []),
-                ["Initiated by", t.created_by_name || "System"],
-                ["Status", t.status],
-                ["Notes", t.notes || "—"],
-              ]}
-            />
+            <div className="space-y-3">
+              <DetailGrid
+                items={[
+                  ["Reference", t.code],
+                  ["Type", t.transfer_type || "Internal"],
+                  ["Date", t.transfer_date || "—"],
+                  ["Item", `${t.item_name} (${t.item_code})`],
+                  ["Quantity", `${t.quantity} ${t.uom_code}`],
+                  ["Unit Value", t.unit_value ? `₹${Number(t.unit_value).toLocaleString("en-IN")}` : "—"],
+                  ["From", t.from_branch_name || t.party_name || "—"],
+                  ["To", t.to_branch_name || t.party_name || "—"],
+                  ...(t.party_name ? [["External Company", `${t.party_name}${t.party_phone ? ` (${t.party_phone})` : ""}`] as [string, string]] : []),
+                  ...(t.contact_person ? [["Contact Person", t.contact_person] as [string, string]] : []),
+                  ...(t.party_phone && !t.party_name ? [["Phone", t.party_phone] as [string, string]] : []),
+                  ...(t.loan_reason ? [["Loan / Transfer Purpose", t.loan_reason] as [string, string]] : []),
+                  ...(t.expected_return_date ? [["Expected Return", t.expected_return_date] as [string, string]] : []),
+                  ...(Number(t.remaining_return_quantity || 0) > 0 ? [["Pending Return", `${t.remaining_return_quantity} ${t.uom_code}`] as [string, string]] : []),
+                  ["Initiated by", t.created_by_name || "System"],
+                  ["Status", t.is_overdue ? "Overdue Return" : t.status],
+                  ["Notes", t.notes || "—"],
+                ]}
+              />
+              {(t.transfer_type === "Loan Out" || t.transfer_type === "Loan In") && Number(t.remaining_return_quantity || 0) > 0 ? (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="outline" disabled={returningId === t.id} onClick={() => void handleRecordReturn(t)}>
+                    <RotateCcw className="size-3.5" /> {returningId === t.id ? "Recording..." : "Mark Returned"}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           )}
         />
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New stock transfer / external loan</DialogTitle>
             <DialogDescription>
-              Move stock internally or record goods lent/borrowed with another company (with printable challan).
+              Move stock internally or record goods lent/borrowed with another company (with printable challan & return reminders).
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3">
-            <Field label="Transfer type" required>
-              <Select value={transferType} onValueChange={(v) => setTransferType(v as any)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Internal">Internal (Warehouse to Warehouse)</SelectItem>
-                  <SelectItem value="Loan Out">Loan Out (Lend to Another Company)</SelectItem>
-                  <SelectItem value="Loan In">Loan In (Borrow from Another Company)</SelectItem>
-                  <SelectItem value="Loan Return">Loan Return (Returned by External Company)</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+          <div className="grid gap-3 py-1">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Transfer type" required>
+                <Select value={transferType} onValueChange={(v) => setTransferType(v as any)}>
+                  <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Internal">Internal (Warehouse to Warehouse)</SelectItem>
+                    <SelectItem value="Loan Out">Loan Out (Lend to External Company)</SelectItem>
+                    <SelectItem value="Loan In">Loan In (Borrow from External Company)</SelectItem>
+                    <SelectItem value="Loan Return">Loan Return (Returned by External Company)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Date" required>
+                <Input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} className="h-9" />
+              </Field>
+            </div>
 
             <div className="grid gap-1.5 text-sm">
               <div className="flex items-center justify-between">
@@ -1309,7 +1399,7 @@ export function StockTransfers() {
                 <button type="button" onClick={() => setProdQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add product</button>
               </div>
               <Select value={itemCode} onValueChange={setItemCode}>
-                <SelectTrigger><SelectValue placeholder="Select item" /></SelectTrigger>
+                <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Select item" /></SelectTrigger>
                 <SelectContent>
                   {items.map((i) => (
                     <SelectItem key={i.code} value={i.code}>{i.name} ({i.code})</SelectItem>
@@ -1319,14 +1409,14 @@ export function StockTransfers() {
             </div>
 
             {transferType === "Internal" ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-1.5 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-foreground/80">From warehouse *</span>
                     <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button>
                   </div>
                   <Select value={fromBranch} onValueChange={setFromBranch}>
-                    <SelectTrigger><SelectValue placeholder="Source" /></SelectTrigger>
+                    <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Source" /></SelectTrigger>
                     <SelectContent>
                       {branches.map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
                     </SelectContent>
@@ -1334,7 +1424,7 @@ export function StockTransfers() {
                 </div>
                 <Field label="To warehouse" required>
                   <Select value={toBranch} onValueChange={setToBranch}>
-                    <SelectTrigger><SelectValue placeholder="Destination" /></SelectTrigger>
+                    <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Destination" /></SelectTrigger>
                     <SelectContent>
                       {branches.filter((b) => b.code !== fromBranch).map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
                     </SelectContent>
@@ -1343,45 +1433,57 @@ export function StockTransfers() {
               </div>
             ) : (
               <>
-                <Field label={transferType === "Loan Out" ? "Issue from our warehouse" : "Receive into our warehouse"} required>
-                  <Select value={transferType === "Loan Out" ? fromBranch : toBranch || fromBranch} onValueChange={transferType === "Loan Out" ? setFromBranch : setToBranch}>
-                    <SelectTrigger><SelectValue placeholder="Select warehouse" /></SelectTrigger>
-                    <SelectContent>
-                      {branches.map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="External company name" required>
-                    <Input value={partyName} onChange={(e) => setPartyName(e.target.value)} placeholder="Partner company name" />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label={transferType === "Loan Out" ? "Issue from warehouse" : "Receive into warehouse"} required>
+                    <Select value={transferType === "Loan Out" ? fromBranch : toBranch || fromBranch} onValueChange={transferType === "Loan Out" ? setFromBranch : setToBranch}>
+                      <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Select warehouse" /></SelectTrigger>
+                      <SelectContent>
+                        {branches.map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
+                      </SelectContent>
+                    </Select>
                   </Field>
-                  <Field label="Company phone">
-                    <Input value={partyPhone} onChange={(e) => setPartyPhone(e.target.value)} placeholder="Phone" />
+                  <Field label="External company name" required>
+                    <Input value={partyName} onChange={(e) => setPartyName(e.target.value)} placeholder="Partner company name" className="h-9" />
+                  </Field>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Expected return date">
+                    <Input type="date" value={expectedReturnDate} onChange={(e) => setExpectedReturnDate(e.target.value)} className="h-9" />
                   </Field>
                   <Field label="Company GSTIN">
-                    <Input value={partyGstin} onChange={(e) => setPartyGstin(e.target.value.toUpperCase())} placeholder="Optional" className="uppercase" />
-                  </Field>
-                  <Field label="Expected return date">
-                    <Input type="date" value={expectedReturnDate} onChange={(e) => setExpectedReturnDate(e.target.value)} />
+                    <Input value={partyGstin} onChange={(e) => setPartyGstin(e.target.value.toUpperCase())} placeholder="Optional" className="h-9 uppercase" />
                   </Field>
                 </div>
                 <Field label="External company address">
-                  <Input value={partyAddress} onChange={(e) => setPartyAddress(e.target.value)} placeholder="Address for challan bill" />
+                  <Input value={partyAddress} onChange={(e) => setPartyAddress(e.target.value)} placeholder="Address for challan bill" className="h-9" />
                 </Field>
               </>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Quantity" required>
-                <Input type="number" step="any" min="0.0001" value={quantity || ""} placeholder="e.g. 50" onChange={(e) => setQuantity(Number(e.target.value))} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Contact person name">
+                <Input value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} placeholder="Responsible person / receiver" className="h-9" />
               </Field>
-              <Field label="Unit value (₹ for challan bill)">
-                <Input type="number" step="any" min="0" value={unitValue || ""} placeholder="e.g. 250" onChange={(e) => setUnitValue(Number(e.target.value))} />
+              <Field label="Phone number">
+                <Input value={partyPhone} onChange={(e) => setPartyPhone(e.target.value)} placeholder="+91 98460 00000" className="h-9" />
               </Field>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Quantity" required>
+                <Input type="number" step="any" min="0.0001" value={quantity || ""} placeholder="e.g. 50" onChange={(e) => setQuantity(Number(e.target.value))} className="h-9" />
+              </Field>
+              <Field label="Unit value (₹ for challan)">
+                <Input type="number" step="any" min="0" value={unitValue || ""} placeholder="e.g. 250" onChange={(e) => setUnitValue(Number(e.target.value))} className="h-9" />
+              </Field>
+            </div>
+
+            <Field label={transferType === "Internal" ? "Transfer purpose / reason" : "Loan purpose / reason"}>
+              <Input value={loanReason} onChange={(e) => setLoanReason(e.target.value)} placeholder="e.g. Urgent print job support / Temporary sample loan" className="h-9" />
+            </Field>
+
             <Field label="Notes / Remarks">
-              <Input value={notes} placeholder="Optional transfer remarks or dispatch note" onChange={(e) => setNotes(e.target.value)} />
+              <Input value={notes} placeholder="Optional dispatch remarks" onChange={(e) => setNotes(e.target.value)} className="h-9" />
             </Field>
           </div>
           <DialogFooter>
@@ -1430,6 +1532,11 @@ function FilteredList({
   const { items: mockItems } = useOps();
   const [apiItems, setApiItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  const [analyzerOpen, setAnalyzerOpen] = useState(false);
+  const [analyzerLoading, setAnalyzerLoading] = useState(false);
+  const [creatingPo, setCreatingPo] = useState(false);
+  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [supChoices, setSupChoices] = useState<any[]>([]);
 
   const loadItems = () => {
     setLoading(true);
@@ -1518,9 +1625,166 @@ function FilteredList({
     }
   };
 
+  const handleOpenAnalyzer = async () => {
+    setAnalyzerOpen(true);
+    setAnalyzerLoading(true);
+    try {
+      const res = await api.get<any>("/purchases/orders/low-stock-suggestions/");
+      const rawSug = res?.suggestions || [];
+      setSupChoices(res?.suppliers || []);
+      setSuggestions(
+        rawSug.map((s: any) => ({
+          ...s,
+          include: true,
+          supplier_id: s.recommended_supplier_id ? String(s.recommended_supplier_id) : (res?.suppliers?.[0] ? String(res.suppliers[0].id) : ""),
+          quantity: s.suggested_qty || 10,
+        })),
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to analyze supplier rates");
+    } finally {
+      setAnalyzerLoading(false);
+    }
+  };
+
+  const handleCreateAnalyzedPOs = async () => {
+    const selected = suggestions.filter((s) => s.include && Number(s.quantity) > 0 && s.supplier_id);
+    if (!selected.length) {
+      toast.error("Tick at least one product with quantity > 0 and supplier");
+      return;
+    }
+    setCreatingPo(true);
+    try {
+      const res = await api.post<any>("/purchases/orders/create-from-suggestions/", {
+        order_mode: "RFQ",
+        items: selected.map((s) => ({
+          item_id: s.item_id,
+          supplier_id: Number(s.supplier_id),
+          quantity: Number(s.quantity),
+          include: true,
+        })),
+      });
+      toast.success(`Created ${res?.count || 1} clean no-price Purchase Order(s) ready to email/WhatsApp!`);
+      setAnalyzerOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to create draft Purchase Orders");
+    } finally {
+      setCreatingPo(false);
+    }
+  };
+
   return (
     <>
-      <SectionHeader title={title} description={description} actions={<ExportButtons moduleName="Inventory" filenamePrefix="stock_alerts" />} />
+      <SectionHeader
+        title={title}
+        description={description}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {rows.length > 0 ? (
+              <Button size="sm" onClick={() => void handleOpenAnalyzer()}>
+                <PackageCheck className="size-4" /> Analyze Lowest Rates &amp; Draft PO
+              </Button>
+            ) : null}
+            <ExportButtons moduleName="Inventory" filenamePrefix="stock_alerts" />
+          </div>
+        }
+      />
+      <Dialog open={analyzerOpen} onOpenChange={setAnalyzerOpen}>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Low-Stock Supplier Rate Analyzer &amp; Order List Builder</DialogTitle>
+            <DialogDescription>
+              Automatically compares historical purchase rates to highlight the lowest-cost supplier per item. Tick items, switch suppliers if desired, and generate clean no-price Order Lists (RFQ).
+            </DialogDescription>
+          </DialogHeader>
+          {analyzerLoading ? (
+            <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+              <Loader2 className="mr-2 size-4 animate-spin" /> Analyzing supplier purchase history…
+            </div>
+          ) : suggestions.length === 0 ? (
+            <EmptyState title="No low-stock reorder suggestions" description="Items need Minimum stock level > 0 and current stock at or below minimum." />
+          ) : (
+            <div className="overflow-x-auto rounded-md border border-border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10">Pick</TableHead>
+                    <TableHead>Product / Aliases</TableHead>
+                    <TableHead className="text-right">Stock / Min</TableHead>
+                    <TableHead>Lowest Rate Insight</TableHead>
+                    <TableHead className="min-w-48">Supplier</TableHead>
+                    <TableHead className="w-28 text-right">Order Qty</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {suggestions.map((s, idx) => (
+                    <TableRow key={s.item_id}>
+                      <TableCell>
+                        <input
+                          type="checkbox"
+                          checked={s.include}
+                          onChange={(e) => setSuggestions((prev) => prev.map((x, j) => (j === idx ? { ...x, include: e.target.checked } : x)))}
+                          className="size-4"
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <p className="font-medium text-sm">{s.item_name}</p>
+                        <p className="font-mono text-[11px] text-muted-foreground">{s.item_code}{s.aliases ? ` · ${s.aliases}` : ""}</p>
+                      </TableCell>
+                      <TableCell className="text-right text-xs tabular">
+                        <span className="font-semibold text-destructive">{s.current_stock}</span> / {s.min_stock_alert} {s.uom}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {s.recommended_supplier_name ? (
+                          <div>
+                            <p className="font-medium text-primary">Best: ₹{Number(s.recommended_rate || 0).toFixed(2)} ({s.recommended_supplier_name})</p>
+                            {s.last_purchase ? (
+                              <p className="text-muted-foreground">Last: ₹{Number(s.last_purchase.rate || 0).toFixed(2)} ({s.last_purchase.supplier_name})</p>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">No history</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={s.supplier_id}
+                          onValueChange={(v) => setSuggestions((prev) => prev.map((x, j) => (j === idx ? { ...x, supplier_id: v } : x)))}
+                        >
+                          <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Choose supplier" /></SelectTrigger>
+                          <SelectContent>
+                            {supChoices.map((sup) => (
+                              <SelectItem key={sup.id} value={String(sup.id)}>{sup.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={s.quantity}
+                          onChange={(e) => setSuggestions((prev) => prev.map((x, j) => (j === idx ? { ...x, quantity: Number(e.target.value) } : x)))}
+                          className="h-8 text-right text-xs"
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAnalyzerOpen(false)}>Cancel</Button>
+            {suggestions.length > 0 ? (
+              <Button disabled={creatingPo} onClick={() => void handleCreateAnalyzedPOs()}>
+                {creatingPo ? "Creating POs..." : "Create Draft Order Lists (No Price)"}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-accent" />

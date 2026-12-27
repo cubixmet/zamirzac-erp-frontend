@@ -15,7 +15,7 @@ export const customers: Customer[] = [];
 export type Product = { code: string; name: string; unit: string; price: number; tax: number; hsn: string };
 export const products: Product[] = [];
 
-export type Line = { code: string; name: string; description: string; qty: number; unit: string; rate: number; defaultRate: number; discount: number; tax: number };
+export type Line = { code: string; name: string; description: string; qty: number; unit: string; rate: number; defaultRate: number; discount: number; tax: number; reserveBoxId?: number | null | undefined };
 export const lineAmount = (l: Line) => l.qty * l.rate * (1 - l.discount / 100);
 export const lineTax = (l: Line) => (lineAmount(l) * l.tax) / 100;
 export const totals = (lines: Line[], received = 0) => {

@@ -2,7 +2,7 @@ import { salesTaxRate } from "@/lib/tax-rate";
 import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, EyeOff, FileArchive, FileImage, FileSpreadsheet, FileText, Lock, Paperclip, Plus, Printer, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { api, isNonGstMode, settingsApi } from "@/lib/api";
+import { api, API_BASE_URL, getAccessToken, isNonGstMode, settingsApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, Panel } from "@/components/erp/primitives";
 import { QuickCreateCustomerDialog, QuickCreateProductDialog, QuickCreateTransporterDialog } from "@/components/erp/QuickCreateModals";
@@ -241,7 +241,9 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   const [productList, setProductList] = useState<any[]>([]);
   const [transporterList, setTransporterList] = useState<any[]>([]);
   const [bizSettings, setBizSettings] = useState<Record<string, any>>({});
+  const [printSettings, setPrintSettings] = useState<Record<string, any>>({});
   const [priceHistory, setPriceHistory] = useState<any[]>([]);
+  const [reserveBoxes, setReserveBoxes] = useState<any[]>([]);
   const [showPastPrices, setShowPastPrices] = useState(true);
 
   const [customerId, setCustomerId] = useState<string>(initial?.customerId ?? "");
@@ -299,8 +301,9 @@ export function DocumentEditor({ mode, initial, onSaved }: {
       api.get<any>("/catalog/items/?page_size=200"),
       api.get<any>("/parties/transporters/?page_size=100").catch(() => []),
       settingsApi.getSection("business").catch(() => ({})),
+      settingsApi.getSection("print").catch(() => ({})),
     ])
-      .then(([custRes, itemsRes, transRes, biz]) => {
+      .then(([custRes, itemsRes, transRes, biz, pSet]) => {
         if (!isMounted) return;
         const cList = Array.isArray(custRes) ? custRes : (custRes?.results ?? []);
         const mappedCusts = cList.map((c: any) => ({
@@ -339,6 +342,29 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         const tList = Array.isArray(transRes) ? transRes : (transRes?.results ?? []);
         setTransporterList(tList);
 
+        if (pSet && typeof pSet === "object") {
+          const pObj = pSet as Record<string, any>;
+          setPrintSettings(pObj);
+          if (mode === "invoice" && pObj["make_thermal_default"]) setPaperSize("THERMAL");
+          if (pObj["qr_mode"] === "image" && pObj["qr_doc_id"]) {
+            const token = getAccessToken();
+            fetch(`${API_BASE_URL}/documents/${pObj["qr_doc_id"]}/download/`, {
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            })
+              .then((r) => (r.ok ? r.blob() : null))
+              .then((blob) => {
+                if (!blob) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  if (typeof reader.result === "string") {
+                    setPrintSettings((prev) => ({ ...prev, qr_resolved_src: reader.result }));
+                  }
+                };
+                reader.readAsDataURL(blob);
+              })
+              .catch(() => {});
+          }
+        }
         if (biz && typeof biz === "object") {
           const bizObj = biz as Record<string, any>;
           setBizSettings(bizObj);
@@ -384,6 +410,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   useEffect(() => {
     if (!customerId) {
       setPriceHistory([]);
+      setReserveBoxes([]);
       return;
     }
     api.get<any>(`/sales/quotations/price-history/?customer=${customerId}`)
@@ -392,7 +419,15 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         setPriceHistory(list);
       })
       .catch(() => setPriceHistory([]));
-  }, [customerId]);
+    if (mode === "invoice") {
+      api.get<any>(`/catalog/reserve-stock/?customer=${customerId}&page_size=50`)
+        .then((res) => {
+          const list = Array.isArray(res) ? res : (res?.results ?? []);
+          setReserveBoxes(list.filter((b: any) => Number(b.remaining_quantity || 0) > 0));
+        })
+        .catch(() => setReserveBoxes([]));
+    }
+  }, [customerId, mode]);
 
   const c = customerList.find((x) => String(x.id) === String(customerId)) ?? customerList[0] ?? customers[0];
   const activeProducts = productList.length > 0 ? productList : products;
@@ -461,6 +496,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         const nonGst = mode === "invoice" && isNonGstMode();
         return {
           item: itemId,
+          ...(mode === "invoice" && l.reserveBoxId ? { reserve_box: l.reserveBoxId } : {}),
           description: l.description || l.name || prod?.name || "Item",
           quantity: Number(l.qty) || 1,
           unit_price: Number(l.rate) || 0,
@@ -694,6 +730,24 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                       <select value={l.code} onChange={(e) => setProduct(i, e.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
                         {activeProducts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
                       </select>
+                      {mode === "invoice" && (() => {
+                        const matchingBoxes = reserveBoxes.filter((b) => b.item_code === l.code || String(b.item) === String((activeProducts.find((p) => p.code === l.code) as any)?.id));
+                        if (!matchingBoxes.length) return null;
+                        return (
+                          <select
+                            value={l.reserveBoxId ? String(l.reserveBoxId) : ""}
+                            onChange={(e) => upd(i, { reserveBoxId: e.target.value ? Number(e.target.value) : null })}
+                            className="mt-1 h-7 w-full rounded border border-amber-500/40 bg-amber-500/5 px-1.5 text-[11px] font-medium text-foreground"
+                          >
+                            <option value="">Draw from General Stock</option>
+                            {matchingBoxes.map((box) => (
+                              <option key={box.id} value={String(box.id)}>
+                                Deduct Reserve {box.code} ({box.storage_location} · {Number(box.remaining_quantity)} left)
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell><Input className="h-9" value={l.description} onChange={(e) => upd(i, { description: e.target.value })} placeholder="Optional" /></TableCell>
                     <TableCell><Input className="h-9 text-right" type="number" min={0} value={l.qty} onChange={(e) => upd(i, { qty: Number(e.target.value) })} /></TableCell>
@@ -900,14 +954,14 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           <div className="mt-4 flex items-center justify-between rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs">
             <span className="font-medium text-muted-foreground">Print Paper</span>
             <div className="inline-flex rounded border border-border bg-background p-0.5">
-              {(["A4", "A5"] as PaperSize[]).map((sz) => (
+              {(mode === "invoice" ? (["A4", "A5", "THERMAL"] as PaperSize[]) : (["A4", "A5"] as PaperSize[])).map((sz) => (
                 <button
                   key={sz}
                   type="button"
                   onClick={() => setPaperSize(sz)}
                   className={cn("rounded px-2 py-0.5 font-semibold", paperSize === sz ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
                 >
-                  {sz}
+                  {sz === "THERMAL" ? "Thermal" : sz}
                 </button>
               ))}
             </div>
@@ -947,6 +1001,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                     extraField5,
                   },
                   bizSettings,
+                  printSettings,
                   extraMeta: [
                     [mode === "invoice" ? "Due Date" : "Valid Till", docDue],
                     ["PO Ref", poRef || "—"],
@@ -954,7 +1009,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                 })
               }
             >
-              <Printer className="size-4" /> Print ({paperSize})
+              <Printer className="size-4" /> Print ({paperSize === "THERMAL" ? "Thermal" : paperSize})
             </Button>
             <Button
               variant="outline"
@@ -972,7 +1027,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                 })
               }
             >
-              <Download className="size-4" /> PDF ({paperSize})
+              <Download className="size-4" /> PDF ({paperSize === "THERMAL" ? "Thermal" : paperSize})
             </Button>
             <Button variant="outline" size="sm" disabled={saving} onClick={() => save(false, true)}><Send className="size-4" /> {saving ? "Sending..." : "Save & Email"}</Button>
           </div>
@@ -1115,12 +1170,70 @@ export function printDocumentSheet(opts: {
   paymentMode?: string;
   transportDetails?: TransportDetailsPrint;
   bizSettings?: Record<string, any>;
+  printSettings?: Record<string, any>;
   attachments?: Attachment[];
 }) {
+  const ps = opts.printSettings || {};
   const t = totals(opts.lines, opts.received ?? 0);
   const rawSum = t.sub + t.tax;
   const roundOff = t.grand - rawSum;
   const tr = opts.transportDetails || {};
+  const prevBal = Number(opts.previousBalance || 0);
+  const balDue = opts.received !== undefined ? Math.max(0, t.grand - opts.received) : t.grand;
+  const currBal = prevBal + balDue;
+
+  const showQr = ps["show_upi_qr"] !== false;
+  const rawQrUrl = String(ps["qr_image_url"] || "").trim();
+  const qrSrc = String(ps["qr_resolved_src"] || (rawQrUrl && !rawQrUrl.startsWith("/documents/") ? rawQrUrl : "")).trim();
+  const upiVal = String(opts.bizSettings?.["upi_id"] || "").trim();
+  const qrHtmlBlock = showQr
+    ? qrSrc
+      ? `<div style="margin-top:8px;text-align:center;"><img src="${escapeHtml(qrSrc)}" alt="Payment QR" style="max-width:96px;max-height:96px;object-fit:contain;border:1px solid #cbd5e1;padding:2px;border-radius:4px;" /><div class="muted" style="font-size:9px;font-weight:700;">SCAN &amp; PAY</div></div>`
+      : upiVal
+        ? `<div style="margin-top:6px;font-size:10px;"><strong>UPI ID:</strong> ${escapeHtml(upiVal)}</div>`
+        : ""
+    : "";
+
+  if (opts.paper === "THERMAL") {
+    const mode = String(ps["thermal_page_size"] || "3 Inch");
+    const thermalW = mode.includes("2") ? 58 : mode.includes("4") ? 88 : 68;
+    const tRows = opts.lines
+      .map(
+        (l, idx) =>
+          `<tr><td>${idx + 1}. ${escapeHtml(l.name || "Item")}</td><td class="num">${escapeHtml(l.qty)}</td><td class="num">${escapeHtml(inr2(lineAmount(l) * (1 + l.tax / 100)))}</td></tr>`,
+      )
+      .join("");
+    const thermalHtml = `
+      <div class="t-center">
+        ${ps["show_company_logo"] !== false && company.logo ? `<img src="${escapeHtml(company.logo)}" alt="Logo" style="height:32px;width:auto;object-fit:contain;margin:0 auto 3px;display:block;" />` : ""}
+        ${ps["show_company_name"] !== false ? `<div class="t-bold" style="font-size:1.15em;">${escapeHtml(company.name)}</div>` : ""}
+        ${ps["show_company_phone"] !== false ? `<div>Ph: ${escapeHtml(company.phone)}</div>` : ""}
+        ${ps["show_company_gstin"] !== false ? `<div>GSTIN: ${escapeHtml(company.gstin)}</div>` : ""}
+      </div>
+      <div class="t-rule"></div>
+      <div class="t-center t-bold">${escapeHtml(opts.title)}</div>
+      <div><strong>Bill To:</strong> ${escapeHtml(opts.partyName)}</div>
+      <div><strong>No:</strong> ${escapeHtml(opts.number)} · ${escapeHtml(opts.date)}</div>
+      <div class="t-rule"></div>
+      <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amt</th></tr></thead><tbody>${tRows}</tbody></table>
+      <div class="t-rule"></div>
+      ${ps["thermal_show_gst"] !== false ? `<div class="t-row"><span>GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>` : ""}
+      <div class="t-row t-bold" style="font-size:1.1em;"><span>Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
+      ${opts.received !== undefined && ps["show_received_amount"] !== false ? `<div class="t-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="t-row"><span>Balance</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
+      ${showQr && qrSrc ? `<div class="t-center" style="margin-top:6px;"><img src="${escapeHtml(qrSrc)}" alt="QR" style="width:84px;height:84px;object-fit:contain;" /><div class="t-bold">SCAN &amp; PAY</div></div>` : showQr && upiVal ? `<div class="t-center" style="margin-top:4px;">UPI: ${escapeHtml(upiVal)}</div>` : ""}
+      ${ps["thermal_show_footer"] !== false ? `<div class="t-rule"></div><div class="t-center">${escapeHtml(String(opts.bizSettings?.["footer_note"] || "Thank you for your business!"))}</div>` : ""}
+    `;
+    openPrintHtml(`${opts.title} — ${opts.number}`, thermalHtml, "", {
+      paper: "THERMAL",
+      showLetterhead: false,
+      thermalWidthMm: thermalW,
+      boldThermal: ps["thermal_bold_text"] !== false,
+    });
+    return;
+  }
+
+  const minRows = Number(ps["min_item_rows"] || 0);
+  const padRows = minRows > opts.lines.length ? Array.from({ length: minRows - opts.lines.length }, () => `<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("") : "";
 
   const rowsHtml = opts.lines
     .map((l, idx) => {
@@ -1153,10 +1266,6 @@ export function printDocumentSheet(opts: {
   const metaHtml = [...(opts.extraMeta || []), ...transportPairs]
     .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`)
     .join("");
-
-  const prevBal = Number(opts.previousBalance || 0);
-  const balDue = opts.received !== undefined ? Math.max(0, t.grand - opts.received) : t.grand;
-  const currBal = prevBal + balDue;
 
   const imgs = (opts.attachments || []).filter((a) => a.type === "Image" && a.fileUrl);
   const imagesHtml = imgs.length
@@ -1193,21 +1302,29 @@ export function printDocumentSheet(opts: {
     </div>
     <table>
       <thead><tr><th class="num">#</th><th>Item / Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th>${company.gstRegistered ? '<th class="num">GST</th>' : ""}<th class="num">Amount</th></tr></thead>
-      <tbody>${rowsHtml || '<tr><td colspan="7">No line items</td></tr>'}</tbody>
+      <tbody>${rowsHtml || '<tr><td colspan="7">No line items</td></tr>'}${padRows}</tbody>
     </table>
     <div class="totals">
       <div class="totals-row"><span>${company.gstRegistered ? "Taxable Value" : "Sub Total"}</span><span>${escapeHtml(inr2(t.sub))}</span></div>
       ${company.gstRegistered ? `<div class="totals-row"><span>Total GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>` : ""}
       ${Math.abs(roundOff) >= 0.005 ? `<div class="totals-row"><span>Round off</span><span>${escapeHtml(inr2(roundOff))}</span></div>` : ""}
       <div class="totals-row grand"><span>Grand Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
-      ${opts.received !== undefined ? `<div class="totals-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance Due</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
+      ${opts.received !== undefined && ps["show_received_amount"] !== false ? `<div class="totals-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance Due</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
       ${opts.showPreviousBalance ? `<div class="totals-row"><span>Previous Balance</span><span>${escapeHtml(inr2(prevBal))}</span></div><div class="totals-row" style="font-weight:700;"><span>Current Balance</span><span>${escapeHtml(inr2(currBal))}</span></div>` : ""}
     </div>
+    ${qrHtmlBlock}
     ${imagesHtml}`;
+
+  const layoutName = String(ps["regular_layout"] || "Tally Theme");
+  const isLandscape = layoutName === "Landscape Theme 1" || layoutName === "Landscape Theme 2";
 
   openPrintHtml(`${opts.title} — ${opts.number}`, body, `${opts.number} · ${opts.date}`, {
     paper: opts.paper || "A4",
     showLetterhead: true,
+    showLogo: ps["show_company_logo"] !== false,
+    accentColor: typeof ps["accent_color"] === "string" ? ps["accent_color"] : undefined,
+    landscape: isLandscape,
+    layoutTheme: layoutName,
   });
 }
 
