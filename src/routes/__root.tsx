@@ -15,10 +15,10 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { APP_TITLE } from "@/config/company";
+import { APP_TITLE, company } from "@/config/company";
 
 const SHARE_IMAGE = "/icons/pwa-512x512.png";
-const SHARE_DESCRIPTION = "Accounting, GST, inventory and payroll workspace for Kerala businesses.";
+const SHARE_DESCRIPTION = `Accounting, ${company.gstRegistered ? "GST, " : ""}inventory and payroll workspace for Kerala businesses.`;
 
 function NotFoundComponent() {
   return (

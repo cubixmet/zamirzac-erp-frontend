@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { company } from "@/config/company";
+import { company, gstinAnd } from "@/config/company";
 import { inr } from "@/lib/format";
 import { axis, k, tip } from "@/components/ops/common";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
@@ -226,7 +226,7 @@ function ReportRunner({ category, report }: { category: string; report: Report }
         <header className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3"><CompanyLogo className="h-10 w-10" /><div>
             <p className="text-sm font-semibold">{company.name}</p>
-            <p className="text-xs text-muted-foreground">{company.location} · GSTIN {company.gstin} · {company.email}</p>
+            <p className="text-xs text-muted-foreground">{company.location} · {gstinAnd(company.email)}</p>
           </div></div>
           <div className="sm:text-right">
             <p className="text-base font-semibold">{report.label}</p>

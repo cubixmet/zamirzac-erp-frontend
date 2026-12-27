@@ -215,7 +215,7 @@ export function BusinessSettings() {
     invoice_template: "Zamirzac Blue — Reference Layout",
     billing_address: company.location,
     shipping_address: company.location,
-    bank_details: "Federal Bank · A/c XXXX4821 · FDRL0001021",
+    bank_details: "",
     upi_id: "",
     authorized_signatory_label: "Authorized Signatory",
     transport_field_5_label: "Dispatch Note",
@@ -279,7 +279,7 @@ export function BusinessSettings() {
         action: "Updated company settings",
         module: "Settings",
         record: profile.name,
-        description: `Company profile updated: ${profile.name}, GSTIN ${profile.gstin}`,
+        description: `Company profile updated: ${profile.name}, GSTIN ${profile.gstin || "none"}`,
       });
       toast.success("Business settings saved to server");
     } catch (err: any) {
@@ -315,6 +315,7 @@ export function BusinessSettings() {
           </div>
         </Grid>
       </Panel>
+      {company.gstRegistered ? (
       <Panel title="GST details">
         <Grid cols={3}>
           <Field label="GSTIN"><Input value={profile.gstin} onChange={(e) => setProfile({ ...profile, gstin: e.target.value })} /></Field>
@@ -325,6 +326,7 @@ export function BusinessSettings() {
           <S label="E-way bill" value={extraSettings.eway_bill} options={["Above ₹50,000", "Always", "Never"]} onChange={(v) => setExtraSettings({ ...extraSettings, eway_bill: v })} />
         </Grid>
       </Panel>
+      ) : null}
       <Grid>
         <Panel title="Invoice & PDF template settings">
           <div className="grid gap-3">
@@ -440,9 +442,9 @@ export function SalesSettings() {
       <Grid>
         <Panel title="Tax settings">
           <div className="grid gap-4">
-            <S label="Prices entered" value={form.prices_entered} options={["Exclusive of GST", "Inclusive of GST"]} onChange={(v) => setForm({ ...form, prices_entered: v })} />
-            <S label="Default GST — ID cards" value={form.default_gst_id_cards} options={["5%", "12%", "18%"]} onChange={(v) => setForm({ ...form, default_gst_id_cards: v })} />
-            <S label="Default GST — lanyards" value={form.default_gst_lanyards} options={["5%", "12%", "18%"]} onChange={(v) => setForm({ ...form, default_gst_lanyards: v })} />
+            {company.gstRegistered ? <S label="Prices entered" value={form.prices_entered} options={["Exclusive of GST", "Inclusive of GST"]} onChange={(v) => setForm({ ...form, prices_entered: v })} /> : null}
+            {company.gstRegistered ? <S label="Default GST — ID cards" value={form.default_gst_id_cards} options={["5%", "12%", "18%"]} onChange={(v) => setForm({ ...form, default_gst_id_cards: v })} /> : null}
+            {company.gstRegistered ? <S label="Default GST — lanyards" value={form.default_gst_lanyards} options={["5%", "12%", "18%"]} onChange={(v) => setForm({ ...form, default_gst_lanyards: v })} /> : null}
             <S label="Rounding" value={form.rounding} options={["Nearest rupee", "No rounding"]} onChange={(v) => setForm({ ...form, rounding: v })} />
           </div>
         </Panel>

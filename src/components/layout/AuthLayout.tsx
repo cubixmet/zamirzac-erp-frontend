@@ -25,15 +25,17 @@ export function AuthLayout({
 
         <div className="max-w-md">
           <h2 className="text-3xl font-semibold leading-tight text-sidebar-accent-foreground">
-            One system for accounts, GST, inventory and payroll.
+            {company.gstRegistered
+              ? "One system for accounts, GST, inventory and payroll."
+              : "One system for accounts, inventory and payroll."}
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-sidebar-foreground/70">
-            Built for Kerala businesses — GST-ready invoicing, multi-branch stock and statutory
-            payroll in a single workspace.
+            Built for Kerala businesses — {company.gstRegistered ? "GST-ready invoicing" : "invoicing"},
+            multi-branch stock and statutory payroll in a single workspace.
           </p>
           <ul className="mt-8 space-y-4 text-sm text-sidebar-foreground/80">
             <li className="flex items-center gap-3">
-              <Landmark className="size-4 text-sidebar-primary" /> GSTR-1 & GSTR-3B ready ledgers
+              <Landmark className="size-4 text-sidebar-primary" /> {company.gstRegistered ? "GSTR-1 & GSTR-3B ready ledgers" : "Automatic double-entry ledgers"}
             </li>
             <li className="flex items-center gap-3">
               <LineChart className="size-4 text-sidebar-primary" /> Live receivables and stock

@@ -1,5 +1,6 @@
 // In-memory demo store so workflows (production completion, bill posting, adjustments) visibly change stock.
 // Resets on reload. Replace with API calls when the backend is connected.
+import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useSyncExternalStore } from "react";
 import { bills, items, movements, productionOrders, type Bill, type Item, type Movement, type ProductionOrder } from "./ops";
 import { api, getAccessToken, getStoredUser } from "@/lib/api";
@@ -105,7 +106,7 @@ export async function hydrateOpsFromApi() {
         purchase: Number(it.purchase_price) || 0,
         sell: Number(it.selling_price) || 0,
         minSell: Number(it.min_selling_price) || Number(it.selling_price) || 0,
-        tax: Number(it.default_tax_rate) || 18,
+        tax: parseTaxRate(it.default_tax_rate),
         min: Number(it.min_stock_alert) || 0,
         max: Number(it.max_stock_level) || 1000,
         stock: Number(it.current_stock ?? 0),
@@ -146,7 +147,7 @@ export async function hydrateOpsFromApi() {
           qty: Number(l.quantity) || 0,
           rate: Number(l.unit_price) || 0,
           discount: Number(l.discount_percentage) || 0,
-          tax: Number(l.tax_rate) || 18,
+          tax: parseTaxRate(l.tax_rate),
         })),
       }));
       set((s) => ({ ...s, bills: apiBills }));

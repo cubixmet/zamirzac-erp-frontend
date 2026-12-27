@@ -28,7 +28,7 @@ import { activeNavPath, navGroups } from "@/components/erp/nav-items";
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
 import { OrderTrackerTrigger } from "@/components/erp/OrderTrackerDrawer";
 import { notifIcon, notifStore, useNotifications } from "@/components/admin/center-sections";
-import { company } from "@/config/company";
+import { company, gstinAnd } from "@/config/company";
 import { currentUser } from "@/lib/user";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 import { MobileBottomNav, PwaBanners } from "@/components/layout/AppChrome";
@@ -439,7 +439,7 @@ export function AppShell({
           <footer className="border-t border-border bg-background px-4 py-3 sm:px-6 print:hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
-                {company.name} · GSTIN {company.gstin}
+                {[company.name, gstinAnd()].filter(Boolean).join(" · ")}
               </span>
             </div>
           </footer>

@@ -155,7 +155,7 @@ export function openPrintHtml(
       <div>
         <div class="company-name">${escapeHtml(company.name)}</div>
         <div class="muted">${escapeHtml(company.location)}</div>
-        <div class="muted">GSTIN: ${escapeHtml(company.gstin)} · ${escapeHtml(company.phone)} · ${escapeHtml(company.email)}</div>
+        <div class="muted">${company.gstin ? `GSTIN: ${escapeHtml(company.gstin)} · ` : ""}${escapeHtml(company.phone)} · ${escapeHtml(company.email)}</div>
       </div>
       <div class="doc-title">
         <h1>${escapeHtml(docTitle)}</h1>

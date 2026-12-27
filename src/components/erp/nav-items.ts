@@ -1,3 +1,4 @@
+import { company } from "@/config/company";
 import {
   LayoutDashboard,
   BookOpen,
@@ -53,7 +54,7 @@ export const navGroups: NavGroup[] = [
     icon: BookOpen,
     items: [
       { label: "Accounting", to: "/accounting", icon: BookOpen },
-      { label: "GST", to: "/gst", icon: Landmark },
+      ...(company.gstRegistered ? [{ label: "GST", to: "/gst", icon: Landmark }] : []),
       { label: "Payroll", to: "/payroll", icon: Wallet },
     ],
   },

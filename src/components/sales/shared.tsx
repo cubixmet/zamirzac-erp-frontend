@@ -1,3 +1,4 @@
+import { salesTaxRate } from "@/lib/tax-rate";
 import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, EyeOff, FileArchive, FileImage, FileSpreadsheet, FileText, Lock, Paperclip, Plus, Printer, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -18,7 +19,7 @@ import { downloadAuthedFile, downloadTabularExport, openPrintHtml, type PaperSiz
 import { currentUser } from "@/lib/user";
 import { defaultTerms, lineAmount, lineTax, totals, customers, products, type Attachment, type Line } from "@/data/sales";
 
-import { companyConfig as company } from "@/config/company";
+import { companyConfig as company, gstinAnd } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 
 export const inr2 = (n: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -330,7 +331,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           name: item.name,
           unit: item.uom_code || "Nos",
           price: Number(item.selling_price) || 0,
-          tax: Number(item.default_tax_rate) || 18,
+          tax: salesTaxRate(item.default_tax_rate),
           hsn: item.hsn_code || "3926",
         }));
         setProductList(mappedItems);
@@ -427,7 +428,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         rate: 0,
         defaultRate: 0,
         discount: 0,
-        tax: 18,
+        tax: salesTaxRate(null),
       }]);
     }
   };
@@ -464,7 +465,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           quantity: Number(l.qty) || 1,
           unit_price: Number(l.rate) || 0,
           discount_percentage: Number(l.discount) || 0,
-          tax_rate: nonGst ? 0 : Number(l.tax) || 18,
+          tax_rate: nonGst ? 0 : salesTaxRate(l.tax),
         };
       });
 
@@ -634,8 +635,12 @@ export function DocumentEditor({ mode, initial, onSaved }: {
               {c ? (
                 <>
                   <p>{c.name}<br />{c.address}<br />{c.district && c.district !== "—" ? `${c.district} District` : ""}</p>
-                  <p className="text-xs font-medium text-muted-foreground pt-1">GST</p>
-                  <p className="font-mono text-xs">{c.gstin ?? "Unregistered (B2C)"} · Place of supply: {c.gstin?.startsWith("33") ? "Tamil Nadu (33)" : "Kerala (32)"}</p>
+                  {company.gstRegistered ? (
+                    <>
+                      <p className="text-xs font-medium text-muted-foreground pt-1">GST</p>
+                      <p className="font-mono text-xs">{c.gstin ?? "Unregistered (B2C)"} · Place of supply: {c.gstin?.startsWith("33") ? "Tamil Nadu (33)" : "Kerala (32)"}</p>
+                    </>
+                  ) : null}
                 </>
               ) : (
                 <p className="text-xs text-muted-foreground">{loading ? "Loading..." : "Please select or create a customer."}</p>
@@ -678,7 +683,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           <Table>
             <TableHeader><TableRow>
               <TableHead className="min-w-56">Product</TableHead><TableHead className="min-w-40">Description</TableHead><TableHead className="w-24 text-right">Qty</TableHead><TableHead className="w-16">Unit</TableHead>
-              <TableHead className="w-36 text-right">Rate (₹)</TableHead><TableHead className="w-20 text-right">Disc %</TableHead><TableHead className="w-20 text-right">Tax %</TableHead><TableHead className="w-32 text-right">Amount</TableHead><TableHead className="w-10" />
+              <TableHead className="w-36 text-right">Rate (₹)</TableHead><TableHead className="w-20 text-right">Disc %</TableHead>{company.gstRegistered ? <TableHead className="w-20 text-right">Tax %</TableHead> : null}<TableHead className="w-32 text-right">Amount</TableHead><TableHead className="w-10" />
             </TableRow></TableHeader>
             <TableBody>
               {lines.map((l, i) => {
@@ -714,11 +719,11 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                       })()}
                     </TableCell>
                     <TableCell><Input className="h-9 text-right" type="number" min={0} max={100} value={l.discount} onChange={(e) => upd(i, { discount: Number(e.target.value) })} /></TableCell>
-                    <TableCell>
+                    {company.gstRegistered ? <TableCell>
                       <select value={l.tax} onChange={(e) => upd(i, { tax: Number(e.target.value) })} className="h-9 w-full rounded-md border border-input bg-background px-1 text-right text-sm">
                         {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}</option>)}
                       </select>
-                    </TableCell>
+                    </TableCell> : null}
                     <TableCell className="pt-4 text-right font-medium tabular">{inr2(lineAmount(l))}</TableCell>
                     <TableCell><Button variant="ghost" size="icon" className="size-8" aria-label="Remove line" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 className="size-4" /></Button></TableCell>
                   </TableRow>
@@ -867,8 +872,12 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           <dl className="space-y-2 text-sm">
             <Row k="Subtotal" v={inr2(t.gross)} />
             <Row k="Discount" v={`− ${inr2(t.discount)}`} />
-            <Row k="Taxable value" v={inr2(t.sub)} />
-            <Row k={c?.gstin?.startsWith("33") ? "IGST" : "CGST + SGST"} v={inr2(t.tax)} />
+            {company.gstRegistered ? (
+              <>
+                <Row k="Taxable value" v={inr2(t.sub)} />
+                <Row k={c?.gstin?.startsWith("33") ? "IGST" : "CGST + SGST"} v={inr2(t.tax)} />
+              </>
+            ) : null}
             <Row k="Round off" v={inr2(t.grand - t.sub - t.tax)} />
             <div className="flex justify-between border-t border-border pt-2 text-base font-semibold"><dt>Grand total</dt><dd className="tabular">{inr(t.grand)}</dd></div>
             {mode === "invoice" ? (
@@ -912,7 +921,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
               size="sm"
               onClick={() =>
                 printDocumentSheet({
-                  title: mode === "invoice" ? (isNonGstMode() ? "INVOICE" : "TAX INVOICE") : "QUOTATION",
+                  title: mode === "invoice" ? (isNonGstMode() || !company.gstRegistered ? "INVOICE" : "TAX INVOICE") : "QUOTATION",
                   number: initial?.quoteCode || (mode === "invoice" ? "INV-DRAFT" : "QT-DRAFT"),
                   date: docDate,
                   partyName: c?.name || "Customer",
@@ -957,8 +966,8 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                   paper: paperSize,
                   title: `${mode === "invoice" ? "Invoice" : "Quotation"} Draft — ${c?.name || "Customer"}`,
                   subtitle: `Date: ${docDate} · Grand Total: ${inr2(t.grand)}`,
-                  headers: ["Item", "Qty", "Rate", "Disc %", "Tax %", "Line Total"],
-                  rows: lines.map((l) => [l.name || l.description || "Item", l.qty, l.rate, l.discount, l.tax, Math.round(lineAmount(l) * (1 + l.tax / 100) * 100) / 100]),
+                  headers: ["Item", "Qty", "Rate", "Disc %", ...(company.gstRegistered ? ["Tax %"] : []), "Line Total"],
+                  rows: lines.map((l) => [l.name || l.description || "Item", l.qty, l.rate, l.discount, ...(company.gstRegistered ? [l.tax] : []), Math.round(lineAmount(l) * (1 + l.tax / 100) * 100) / 100]),
                   filename: `${mode}_draft_${docDate}`,
                 })
               }
@@ -974,7 +983,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle className="capitalize">{label} preview</DialogTitle><DialogDescription>How the customer will see this document ({paperSize})</DialogDescription></DialogHeader>
           <DocumentSheet
-            title={mode === "invoice" ? (isNonGstMode() ? "INVOICE" : "TAX INVOICE") : "QUOTATION"}
+            title={mode === "invoice" ? (isNonGstMode() || !company.gstRegistered ? "INVOICE" : "TAX INVOICE") : "QUOTATION"}
             number={initial?.quoteCode || (mode === "invoice" ? "INV-NEW" : "QT-NEW")}
             date={docDate}
             customerId={String(customerId)}
@@ -1040,7 +1049,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             name: item.name,
             unit: item.uom_code || "Nos",
             price: Number(item.selling_price) || 0,
-            tax: Number(item.default_tax_rate) || 18,
+            tax: salesTaxRate(item.default_tax_rate),
             hsn: item.hsn_code || "3926",
           };
           setProductList((prev) => [...prev, mapped]);
@@ -1123,7 +1132,7 @@ export function printDocumentSheet(opts: {
         <td class="num">${escapeHtml(l.qty)} ${escapeHtml(l.unit || "Nos")}</td>
         <td class="num">${escapeHtml(inr2(l.rate))}</td>
         <td class="num">${l.discount ? `${escapeHtml(l.discount)}%` : "—"}</td>
-        <td class="num">${escapeHtml(l.tax)}%</td>
+        ${company.gstRegistered ? `<td class="num">${escapeHtml(l.tax)}%</td>` : ""}
         <td class="num">${escapeHtml(inr2(lineTotal))}</td>
       </tr>`;
     })
@@ -1183,12 +1192,12 @@ export function printDocumentSheet(opts: {
       </div>
     </div>
     <table>
-      <thead><tr><th class="num">#</th><th>Item / Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">GST</th><th class="num">Amount</th></tr></thead>
+      <thead><tr><th class="num">#</th><th>Item / Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th>${company.gstRegistered ? '<th class="num">GST</th>' : ""}<th class="num">Amount</th></tr></thead>
       <tbody>${rowsHtml || '<tr><td colspan="7">No line items</td></tr>'}</tbody>
     </table>
     <div class="totals">
-      <div class="totals-row"><span>Taxable Value</span><span>${escapeHtml(inr2(t.sub))}</span></div>
-      <div class="totals-row"><span>Total GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>
+      <div class="totals-row"><span>${company.gstRegistered ? "Taxable Value" : "Sub Total"}</span><span>${escapeHtml(inr2(t.sub))}</span></div>
+      ${company.gstRegistered ? `<div class="totals-row"><span>Total GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>` : ""}
       ${Math.abs(roundOff) >= 0.005 ? `<div class="totals-row"><span>Round off</span><span>${escapeHtml(inr2(roundOff))}</span></div>` : ""}
       <div class="totals-row grand"><span>Grand Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
       ${opts.received !== undefined ? `<div class="totals-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance Due</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
@@ -1261,7 +1270,7 @@ export function DocumentSheet({
           <div>
             <p className="text-base font-semibold">{company.name}</p>
             <p className="text-xs text-muted-foreground">{company.location}</p>
-            <p className="text-xs text-muted-foreground">GSTIN {company.gstin} · {company.phone} · {company.email}</p>
+            <p className="text-xs text-muted-foreground">{gstinAnd(company.phone, company.email)}</p>
           </div>
         </div>
         <div className="text-right">
@@ -1277,7 +1286,7 @@ export function DocumentSheet({
           <p className="font-medium">{c.name}</p>
           <p className="text-muted-foreground">{c.address || "—"}</p>
           {c.phone ? <p className="text-xs text-muted-foreground">Ph: {c.phone}</p> : null}
-          <p className="font-mono text-xs">{c.gstin ?? "Unregistered"}</p>
+          {c.gstin || company.gstRegistered ? <p className="font-mono text-xs">{c.gstin ?? "Unregistered"}</p> : null}
         </div>
         <div className="space-y-1 text-xs">
           {extra}
@@ -1300,7 +1309,7 @@ export function DocumentSheet({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>#</TableHead><TableHead>Item</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Rate</TableHead><TableHead className="text-right">Disc</TableHead><TableHead className="text-right">Tax</TableHead><TableHead className="text-right">Amount</TableHead>
+              <TableHead>#</TableHead><TableHead>Item</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Rate</TableHead><TableHead className="text-right">Disc</TableHead>{company.gstRegistered ? <TableHead className="text-right">Tax</TableHead> : null}<TableHead className="text-right">Amount</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -1314,7 +1323,7 @@ export function DocumentSheet({
                 <TableCell className="text-right tabular">{l.qty} {l.unit}</TableCell>
                 <TableCell className="text-right tabular">{inr2(l.rate)}</TableCell>
                 <TableCell className="text-right tabular">{l.discount ? `${l.discount}%` : "—"}</TableCell>
-                <TableCell className="text-right tabular">{l.tax}%</TableCell>
+                {company.gstRegistered ? <TableCell className="text-right tabular">{l.tax}%</TableCell> : null}
                 <TableCell className="text-right tabular">{inr2(lineAmount(l))}</TableCell>
               </TableRow>
             ))}
@@ -1325,7 +1334,7 @@ export function DocumentSheet({
       <div className="ml-auto mt-4 max-w-xs space-y-1.5">
         <Row k="Subtotal" v={inr2(t.gross)} />
         <Row k="Discount" v={`− ${inr2(t.discount)}`} />
-        <Row k="Tax" v={inr2(t.tax)} />
+        {company.gstRegistered ? <Row k="Tax" v={inr2(t.tax)} /> : null}
         <div className="flex justify-between border-t border-border pt-1.5 font-semibold">
           <span>Grand total</span>
           <span className="tabular">{inr(t.grand)}</span>

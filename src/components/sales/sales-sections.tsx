@@ -1,3 +1,4 @@
+import { salesTaxRate } from "@/lib/tax-rate";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Bell, CheckCircle2, Download, FileText, NotebookPen, Plus, Printer, Send } from "lucide-react";
@@ -59,7 +60,7 @@ export function SalesOverview() {
             rate: Number(l.unit_price) || 0,
             defaultRate: Number(l.unit_price) || 0,
             discount: Number(l.discount_percentage) || 0,
-            tax: Number(l.tax_rate) || 18,
+            tax: salesTaxRate(l.tax_rate),
           })),
           grand: Number(inv.total_amount) || 0,
           received: Number(inv.received_amount) || 0,
@@ -242,7 +243,7 @@ export function SalesInvoices() {
             rate: Number(l.unit_price) || 0,
             defaultRate: Number(l.unit_price) || 0,
             discount: Number(l.discount_percentage) || 0,
-            tax: Number(l.tax_rate) || 18,
+            tax: salesTaxRate(l.tax_rate),
           })),
           grand: Number(inv.total_amount) || 0,
           received: Number(inv.received_amount) || 0,
@@ -277,7 +278,9 @@ export function SalesInvoices() {
         description={
           nonGstMode
             ? "Non-GST bills visible only in Non-GST Mode. Excluded from GST returns and Normal Mode totals."
-            : "GST tax invoices raised to customers."
+            : company.gstRegistered
+              ? "GST tax invoices raised to customers."
+              : "Invoices raised to customers."
         }
         actions={
           <>
@@ -499,7 +502,7 @@ export function NewInvoice() {
       rate: Number(l.unit_price) || 0,
       defaultRate: Number(l.unit_price) || 0,
       discount: Number(l.discount_percentage) || 0,
-      tax: Number(l.tax_rate) || 18,
+      tax: salesTaxRate(l.tax_rate),
     })),
   } : undefined;
 
@@ -628,11 +631,11 @@ export function SalesOrders() {
                 toast.error("Invalid sales order ID");
                 return;
               }
-              const tid = toast.loading(`Converting order ${o.id} to tax invoice...`);
+              const tid = toast.loading(`Converting order ${o.id} to invoice...`);
               try {
                 const res = await salesApi.convertOrderToInvoice(o.backendId);
                 if (res.success) {
-                  toast.success(res.message || "Tax invoice created and emailed!", { id: tid });
+                  toast.success(res.message || "Invoice created and emailed!", { id: tid });
                   fetchOrders();
                 } else {
                   toast.error(res.message || "Failed to convert order", { id: tid });
@@ -717,11 +720,11 @@ export function SalesOrders() {
                 className="w-full"
                 onClick={async () => {
                   if (!o.backendId) return;
-                  const tid = toast.loading(`Converting order ${o.id} to tax invoice...`);
+                  const tid = toast.loading(`Converting order ${o.id} to invoice...`);
                   try {
                     const res = await salesApi.convertOrderToInvoice(o.backendId);
                     if (res.success) {
-                      toast.success(res.message || "Tax invoice created and emailed!", { id: tid });
+                      toast.success(res.message || "Invoice created and emailed!", { id: tid });
                       fetchOrders();
                     } else {
                       toast.error(res.message || "Failed to convert order", { id: tid });
@@ -731,7 +734,7 @@ export function SalesOrders() {
                   }
                 }}
               >
-                <FileText className="mr-2 size-4" /> Deliver & Create Tax Invoice
+                <FileText className="mr-2 size-4" /> Deliver & Create Invoice
               </Button>
             )}
           </div>
@@ -811,7 +814,7 @@ export function printPaymentReceipt(p: CP) {
           <div>
             <div class="company-name">${escapeHtml(company.name)}</div>
             <div style="font-size: 12px; color: #475569;">${escapeHtml(company.location)}</div>
-            <div style="font-size: 12px; color: #475569;">GSTIN: ${escapeHtml(company.gstin)} · Phone: ${escapeHtml(company.phone)} · Email: ${escapeHtml(company.email)}</div>
+            <div style="font-size: 12px; color: #475569;">${company.gstin ? `GSTIN: ${escapeHtml(company.gstin)} · ` : ""}Phone: ${escapeHtml(company.phone)} · Email: ${escapeHtml(company.email)}</div>
           </div>
           <div class="title-block">
             <h1>Payment Receipt</h1>
@@ -1142,7 +1145,7 @@ export function SalesReturns() {
                 item: invLine.item,
                 quantity: Math.min(qty, Number(invLine.quantity) || 1),
                 unit_price: Number(invLine.unit_price) || 0,
-                tax_rate: Number(invLine.tax_rate) || 18,
+                tax_rate: salesTaxRate(invLine.tax_rate),
                 reason: data["Reason"] || "Defective / Damaged",
               },
             ];
@@ -1564,7 +1567,7 @@ export function InvoiceDetail({ id }: { id: string }) {
     rate: Number(l.unit_price) || 0,
     defaultRate: Number(l.unit_price) || 0,
     discount: Number(l.discount_percentage) || 0,
-    tax: Number(l.tax_rate) || 18,
+    tax: salesTaxRate(l.tax_rate),
   }));
   const grand = Number(inv.total_amount) || 0;
   const received = Number(inv.received_amount) || 0;
@@ -1620,7 +1623,7 @@ export function InvoiceDetail({ id }: { id: string }) {
             size="sm"
             onClick={() =>
               printDocumentSheet({
-                title: inv.is_non_gst ? "INVOICE" : "TAX INVOICE",
+                title: inv.is_non_gst || !company.gstRegistered ? "INVOICE" : "TAX INVOICE",
                 number: inv.code,
                 date: inv.invoice_date,
                 partyName: inv.customer_name || "Customer",
@@ -1678,7 +1681,7 @@ export function InvoiceDetail({ id }: { id: string }) {
               try {
                 const res = await salesApi.sendInvoiceEmail(inv.id);
                 if (res.success) {
-                  toast.success(res.message || `Tax invoice emailed to ${res.recipient}`, { id: tid });
+                  toast.success(res.message || `Invoice emailed to ${res.recipient}`, { id: tid });
                 } else {
                   toast.error(res.message || res.error || "Failed to send invoice email", { id: tid });
                 }
@@ -1715,14 +1718,14 @@ export function InvoiceDetail({ id }: { id: string }) {
       </div>
       <div className="grid gap-4 sm:grid-cols-4">
         <KpiCard label="Invoice total" value={inr(grand)} />
-        <KpiCard label="Tax" value={inr2(taxes)} hint={inter ? "IGST" : "CGST + SGST"} />
+        {company.gstRegistered ? <KpiCard label="Tax" value={inr2(taxes)} hint={inter ? "IGST" : "CGST + SGST"} /> : null}
         <KpiCard label="Received" value={inr(received)} tone="up" />
         <KpiCard label="Outstanding" value={inr(balance)} hint={balance ? `Due ${inv.due_date}` : "Fully paid"} tone={balance ? "down" : "up"} />
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
           <DocumentSheet
-            title={inv.is_non_gst ? "INVOICE" : "TAX INVOICE"}
+            title={inv.is_non_gst || !company.gstRegistered ? "INVOICE" : "TAX INVOICE"}
             number={inv.code}
             date={inv.invoice_date}
             customerId={String(inv.customer)}
@@ -1756,10 +1759,10 @@ export function InvoiceDetail({ id }: { id: string }) {
               ["PO Ref", String(inv.customer_po_ref || "—")],
             ]}
           />
-          <Panel title="Tax breakup" bodyClassName="p-0">
+          {company.gstRegistered ? <Panel title="Tax breakup" bodyClassName="p-0">
             <Table><TableHeader><TableRow><TableHead>Rate</TableHead><TableHead className="text-right">Taxable</TableHead><TableHead className="text-right">{inter ? "IGST" : "CGST"}</TableHead>{inter ? null : <TableHead className="text-right">SGST</TableHead>}</TableRow></TableHeader>
               <TableBody>{Array.from(new Set(lines.map((l: any) => l.tax))).map((rate: any) => { const ls = lines.filter((l: any) => l.tax === rate); const tx = ls.reduce((s: number, l: any) => s + lineTax(l), 0); return <TableRow key={rate}><TableCell>{rate}%</TableCell><TableCell className="text-right tabular">{inr2(ls.reduce((s: number, l: any) => s + lineAmount(l), 0))}</TableCell><TableCell className="text-right tabular">{inr2(inter ? tx : tx / 2)}</TableCell>{inter ? null : <TableCell className="text-right tabular">{inr2(tx / 2)}</TableCell>}</TableRow>; })}</TableBody></Table>
-          </Panel>
+          </Panel> : null}
           <Panel title="Payments" bodyClassName="p-0">
             {pays.length === 0 ? <div className="p-5"><EmptyState title="No payments yet" description="Payments recorded against this invoice will show here." /></div> : (
               <Table><TableHeader><TableRow><TableHead>Receipt</TableHead><TableHead>Date</TableHead><TableHead>Mode</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>

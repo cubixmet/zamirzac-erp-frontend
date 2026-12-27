@@ -1,3 +1,4 @@
+import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Loader2, MapPin, PackageCheck, Plus, Printer, RotateCcw, Settings2, SlidersHorizontal } from "lucide-react";
@@ -60,7 +61,7 @@ export function InventoryDashboard() {
                 purchase: Number(i.purchase_price) || 0,
                 sell: Number(i.selling_price) || 0,
                 minSell: Number(i.min_selling_price) || 0,
-                tax: Number(i.default_tax_rate) || 18,
+                tax: parseTaxRate(i.default_tax_rate),
                 min: Number(i.min_stock_alert) || 0,
                 max: Number(i.max_stock_level) || 0,
                 stock: Number(i.current_stock ?? 0),
@@ -194,7 +195,7 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
             purchase: Number(i.purchase_price) || 0,
             sell: Number(i.selling_price) || 0,
             minSell: Number(i.min_selling_price) || 0,
-            tax: Number(i.default_tax_rate) || 18,
+            tax: parseTaxRate(i.default_tax_rate),
             min: Number(i.min_stock_alert) || 0,
             stock: Number(i.current_stock ?? 0),
             warehouse: "Kalamassery",
@@ -265,7 +266,7 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
       purchase_price: Number(data["Purchase price (₹)"]) || 0,
       selling_price: Number(data["Default selling price (₹)"]) || 0,
       min_selling_price: Number(data["Minimum selling price (₹)"]) || 0,
-      default_tax_rate: (Number(taxVal) || 18).toFixed(2),
+      default_tax_rate: (parseTaxRate(taxVal)).toFixed(2),
       hsn_code: String(data["HSN / SAC Code"] || "").trim().toUpperCase(),
       min_stock_alert: Number(data["Minimum stock level"]) || 0,
       status: data["Status"] || "Active",
@@ -1447,7 +1448,7 @@ function FilteredList({
             purchase: Number(i.purchase_price) || 0,
             sell: Number(i.selling_price) || 0,
             minSell: Number(i.min_selling_price) || 0,
-            tax: Number(i.default_tax_rate) || 18,
+            tax: parseTaxRate(i.default_tax_rate),
             min: Number(i.min_stock_alert) || 0,
             max: Number(i.max_stock_level) || 0,
             stock: Number(i.current_stock ?? 0),
@@ -1721,7 +1722,7 @@ export function StockAlerts() {
             purchase: Number(i.purchase_price) || 0,
             sell: Number(i.selling_price) || 0,
             minSell: Number(i.min_selling_price) || 0,
-            tax: Number(i.default_tax_rate) || 18,
+            tax: parseTaxRate(i.default_tax_rate),
             min: Number(i.min_stock_alert) || 0,
             max: Number(i.max_stock_level) || 0,
             stock: Number(i.current_stock ?? 0),

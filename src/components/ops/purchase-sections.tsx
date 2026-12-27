@@ -1,3 +1,4 @@
+import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Check, CheckCircle2, Download, ExternalLink, FileText, Loader2, Pencil, Plus, Printer, RefreshCw, RotateCcw, Save, ScanLine, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
@@ -310,7 +311,7 @@ export function PurchaseOrders() {
             qty: Number(it.quantity) || 1,
             rate: Number(it.unit_price) || 0,
             discount: Number(it.discount_percentage) || 0,
-            tax: Number(it.tax_rate) || 18,
+            tax: parseTaxRate(it.tax_rate),
           })),
           notes: p.notes || "",
         };
@@ -487,7 +488,7 @@ export function NewPurchaseOrder() {
         hsn: item.hsn_code || "3926",
         purchase: Number(item.purchase_price) || 0,
         selling: Number(item.selling_price) || 0,
-        tax: Number(item.default_tax_rate) || 18,
+        tax: parseTaxRate(item.default_tax_rate),
         stock: 0,
         min: 10,
         max: 1000,
@@ -504,7 +505,7 @@ export function NewPurchaseOrder() {
           qty: 50,
           rate: mappedItems[0].purchase || 10,
           discount: 0,
-          tax: mappedItems[0].tax || 18,
+          tax: parseTaxRate(mappedItems[0].tax),
         }]);
       }
     }).catch((err) => {
@@ -540,7 +541,7 @@ export function NewPurchaseOrder() {
           quantity: Number(l.qty) || 1,
           unit_price: Number(l.rate) || 0,
           discount_percentage: Number(l.discount) || 0,
-          tax_rate: Number(l.tax) || 18,
+          tax_rate: parseTaxRate(l.tax),
         };
       });
 
@@ -658,9 +659,9 @@ export function NewPurchaseOrder() {
         onOpenChange={setProdQuickOpen}
         defaultType="Raw Material"
         onCreated={(item) => {
-          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: Number(item.default_tax_rate) || 18, stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
+          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: parseTaxRate(item.default_tax_rate), stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
           setCatalogItems((prev) => [...prev, mapped]);
-          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: mapped.tax || 18 }]);
+          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: parseTaxRate(mapped.tax) }]);
         }}
       />
     </>
@@ -726,7 +727,7 @@ export function PurchaseBills() {
           qty: Number(l.quantity) || 0,
           rate: Number(l.unit_price) || 0,
           discount: Number(l.discount_percentage) || 0,
-          tax: Number(l.tax_rate) || 18,
+          tax: parseTaxRate(l.tax_rate),
         })),
         total: Number(b.total_amount) || 0,
         paid: Number(b.paid_amount) || 0,
@@ -1225,7 +1226,7 @@ export function NewBill() {
         hsn: item.hsn_code || "3926",
         purchase: Number(item.purchase_price) || 0,
         selling: Number(item.selling_price) || 0,
-        tax: Number(item.default_tax_rate) || 18,
+        tax: parseTaxRate(item.default_tax_rate),
         stock: 0,
         min: 10,
         max: 1000,
@@ -1243,7 +1244,7 @@ export function NewBill() {
             qty: Number(l.quantity) || 1,
             rate: Number(l.unit_price) || 0,
             discount: Number(l.discount_percentage) || 0,
-            tax: Number(l.tax_rate) || 18,
+            tax: parseTaxRate(l.tax_rate),
           })),
         );
       } else if (mappedItems.length > 0) {
@@ -1253,7 +1254,7 @@ export function NewBill() {
             qty: 50,
             rate: mappedItems[0].purchase || 10,
             discount: 0,
-            tax: mappedItems[0].tax || 18,
+            tax: parseTaxRate(mappedItems[0].tax),
           },
         ]);
       }
@@ -1302,7 +1303,7 @@ export function NewBill() {
           quantity: Number(l.qty) || 1,
           unit_price: Number(l.rate) || 0,
           discount_percentage: Number(l.discount) || 0,
-          tax_rate: Number(l.tax) || 18,
+          tax_rate: parseTaxRate(l.tax),
         };
       });
 
@@ -1545,9 +1546,9 @@ export function NewBill() {
         onOpenChange={setProdQuickOpen}
         defaultType="Raw Material"
         onCreated={(item) => {
-          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: Number(item.default_tax_rate) || 18, stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
+          const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: parseTaxRate(item.default_tax_rate), stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
           setCatalogItems((prev) => [...prev, mapped]);
-          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: mapped.tax || 18 }]);
+          setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: parseTaxRate(mapped.tax) }]);
         }}
       />
     </>
@@ -1628,7 +1629,7 @@ export function AiDocuments() {
           code: i.code,
           name: i.name,
           purchase: Number(i.purchase_price) || 0,
-          tax: Number(i.default_tax_rate) || 18,
+          tax: parseTaxRate(i.default_tax_rate),
         }));
       }).catch(() => []),
       api.get<any>("/branches/?active_only=true").then((res: any) => (Array.isArray(res) ? res : res?.results || [])).catch(() => []),
@@ -1728,7 +1729,7 @@ export function AiDocuments() {
             qty: l.quantity || 1,
             rate: l.unit_price || 0,
             discount: l.discount_percentage || 0,
-            tax: l.tax_rate || 18,
+            tax: parseTaxRate(l.tax_rate),
             conf: l.confidence || 90,
           }))
         );
@@ -1846,7 +1847,7 @@ export function AiDocuments() {
         qty: 1,
         rate: first?.purchase || 1000,
         discount: 0,
-        tax: first?.tax || 18,
+        tax: parseTaxRate(first?.tax),
         conf: 100,
       },
     ]);
@@ -1889,7 +1890,7 @@ export function AiDocuments() {
           quantity: Number(l.qty) || 1,
           unit_price: Number(l.rate) || 0,
           discount_percentage: Number(l.discount) || 0,
-          tax_rate: Number(l.tax) || 18,
+          tax_rate: parseTaxRate(l.tax),
         };
       });
 
@@ -2685,7 +2686,7 @@ export function PurchaseReturns() {
 
     const qty = Number(data["Quantity"]) || 1;
     const unitPrice = lineOnBill ? Number(lineOnBill.unit_price) : Number(targetItem.purchase_price) || 10;
-    const taxRate = lineOnBill ? Number(lineOnBill.tax_rate) : Number(targetItem.default_tax_rate) || 18;
+    const taxRate = lineOnBill ? Number(lineOnBill.tax_rate) : parseTaxRate(targetItem.default_tax_rate);
     const reason = String(data["Reason"] || "Defective material").trim();
 
     try {

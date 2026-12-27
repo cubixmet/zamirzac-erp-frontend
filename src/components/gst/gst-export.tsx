@@ -52,7 +52,6 @@ export type Recipient = { email: string; name: string; isDefault: boolean };
 export const financeStore = createPersistentStore<Recipient[]>("gst_finance_recipients", [
   { email: "finance@zamirzac.com", name: "Finance team", isDefault: true },
   { email: "accounts@zamirzac.com", name: "Accounts", isDefault: true },
-  { email: "ca.suresh@menonassociates.in", name: "Chartered accountant", isDefault: false },
 ]);
 
 export type HistoryRow = {

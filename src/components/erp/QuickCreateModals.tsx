@@ -1,3 +1,4 @@
+import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useState } from "react";
 import { GstinInsight } from "./GstinInsight";
 import { Plus } from "lucide-react";
@@ -522,7 +523,7 @@ export function QuickCreateProductDialog({
         fd.append("uom", uomId);
         fd.append("purchase_price", String(Number(purchasePrice) || 0));
         fd.append("selling_price", String(Number(sellingPrice) || 0));
-        fd.append("default_tax_rate", String(Number(taxRate) || 18));
+        fd.append("default_tax_rate", String(parseTaxRate(taxRate)));
         if (hsnCode.trim()) fd.append("hsn_code", hsnCode.trim().toUpperCase());
         fd.append("min_stock_alert", String(Number(minAlert) || 0));
         if (numOpening > 0) {
@@ -540,7 +541,7 @@ export function QuickCreateProductDialog({
           uom: Number(uomId),
           purchase_price: String(Number(purchasePrice) || 0),
           selling_price: String(Number(sellingPrice) || 0),
-          default_tax_rate: Number(taxRate) || 18,
+          default_tax_rate: parseTaxRate(taxRate),
           hsn_code: hsnCode.trim().toUpperCase(),
           min_stock_alert: Number(minAlert) || 0,
         };

@@ -8,7 +8,7 @@ type Sec = Section & { component: ComponentType; description: string };
 
 export const salesSections: Sec[] = [
   { slug: "", label: "Sales Overview", group: "Overview", component: S.SalesOverview, description: "Today's and monthly sales, outstanding, top customers and products." },
-  { slug: "invoices", label: "Sales Invoices", group: "Invoicing", component: S.SalesInvoices, description: "GST tax invoices raised to customers.", aliases: ["invoice"] },
+  { slug: "invoices", label: "Sales Invoices", group: "Invoicing", component: S.SalesInvoices, description: "Invoices raised to customers.", aliases: ["invoice"] },
   { slug: "new-invoice", label: "New Invoice", group: "Invoicing", requires: "Create", component: S.NewInvoice, description: "Create a sales invoice with editable selling prices." },
   { slug: "orders", label: "Sales Orders", group: "Invoicing", component: S.SalesOrders, description: "Confirmed customer orders." },
   { slug: "payments", label: "Customer Payments", group: "Money", component: S.CustomerPayments, description: "Payments received against invoices." },

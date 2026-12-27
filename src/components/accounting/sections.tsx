@@ -17,7 +17,7 @@ import {
   transfers,
   type Account, type Journal, type LedgerLine,
 } from "@/data/finance";
-import { companyConfig as company } from "@/config/company";
+import { companyConfig as company, gstinAnd } from "@/config/company";
 import { api } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
 
@@ -2784,7 +2784,7 @@ function StmtHead({ title, sub }: { title: string; sub: string }) {
   return (
     <div className="mb-6 border-b border-border pb-4 text-center">
       <p className="text-sm font-semibold">{company.name}</p>
-      <p className="text-xs text-muted-foreground">{company.location} · GSTIN {company.gstin}</p>
+      <p className="text-xs text-muted-foreground">{[company.location, gstinAnd()].filter(Boolean).join(" · ")}</p>
       <p className="mt-2 text-base font-semibold">{title}</p>
       <p className="text-xs text-muted-foreground">{sub}</p>
     </div>

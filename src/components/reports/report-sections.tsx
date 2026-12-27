@@ -1,3 +1,4 @@
+import { company } from "@/config/company";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, BarChart3, Boxes, Building2, Calculator, Car, Factory, Landmark, ReceiptIndianRupee, ShoppingCart, TrendingUp, Users, Wallet } from "lucide-react";
@@ -875,7 +876,7 @@ const cards = [
   { slug: "inventory", label: "Inventory", icon: Boxes, count: inventoryReports.length },
   { slug: "manufacturing", label: "Manufacturing", icon: Factory, count: manufacturingReports.length },
   { slug: "accounting", label: "Accounting", icon: Calculator, count: accountingReports.length },
-  { slug: "gst", label: "GST", icon: Landmark, count: gstReports.length },
+  ...(company.gstRegistered ? [{ slug: "gst", label: "GST", icon: Landmark, count: gstReports.length }] : []),
   { slug: "customers", label: "Customers", icon: Building2, count: customerReports.length },
   { slug: "employees", label: "Employees", icon: Users, count: 3 },
   { slug: "payroll", label: "Payroll", icon: Wallet, count: payrollReports.length },

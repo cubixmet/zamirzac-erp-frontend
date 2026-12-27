@@ -16,7 +16,7 @@ import { api } from "@/lib/api";
 import { downloadAuthedFile, downloadTabularExport, type PaperSize } from "@/lib/download";
 import { useLiveEmployees } from "./attendance-sections";
 import { M, Person, axis, k, sum, tip } from "./common";
-import { companyConfig as company } from "@/config/company";
+import { companyConfig as company, gstinAnd } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 
 const flow = ["Draft", "Review", "Approved", "Processed"] as const;
@@ -636,7 +636,7 @@ export function printPayslip(slip: Slip, e: any, paper: PaperSize = "A4") {
           <div>
             <div class="company-name">${escapeHtml(company.name)}</div>
             <div style="font-size: 12px; color: #475569;">${escapeHtml(company.location)}</div>
-            <div style="font-size: 12px; color: #475569;">GSTIN: ${escapeHtml(company.gstin)} · Phone: ${escapeHtml(company.phone)}</div>
+            <div style="font-size: 12px; color: #475569;">${company.gstin ? `GSTIN: ${escapeHtml(company.gstin)} · ` : ""}Phone: ${escapeHtml(company.phone)}</div>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 18px; font-weight: bold; color: #13213f;">PAYSLIP</div>
@@ -746,7 +746,7 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
                 <p className="text-base font-semibold text-primary">{company.name}</p>
                 <p className="text-xs text-muted-foreground">{company.location}</p>
                 <p className="text-xs text-muted-foreground">
-                  GSTIN {company.gstin} · {company.phone} · {company.email}
+                  {gstinAnd(company.phone, company.email)}
                 </p>
               </div>
             </div>

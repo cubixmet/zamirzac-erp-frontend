@@ -1,3 +1,4 @@
+import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowDown, ArrowDownRight, ArrowUpRight, CheckCircle2, Factory, Layers, NotebookPen, Pencil, Play, Plus, Trash2, XCircle } from "lucide-react";
@@ -54,7 +55,7 @@ function mapApiItem(i: any): LiveMfgItem {
     purchase: Number(i.purchase_price) || 0,
     sell: Number(i.selling_price) || 0,
     minSell: Number(i.min_selling_price) || 0,
-    tax: Number(i.default_tax_rate) || 18,
+    tax: parseTaxRate(i.default_tax_rate),
     min: Number(i.min_stock_alert) || 0,
     max: Number(i.max_stock_level) || 0,
     stock: Number(i.current_stock ?? 0),

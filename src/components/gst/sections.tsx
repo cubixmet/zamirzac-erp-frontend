@@ -665,7 +665,7 @@ export function GstReports() {
   });
   const [preview, setPreview] = useState<string | null>(null);
   const [email, setEmail] = useState<{ id: string; name: string } | null>(null);
-  const [emailRecipient, setEmailRecipient] = useState("ca.suresh@menonassociates.in");
+  const [emailRecipient, setEmailRecipient] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
 
   const filteredSales = useMemo(() => {

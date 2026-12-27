@@ -1,3 +1,4 @@
+import { company } from "@/config/company";
 import type { ComponentType } from "react";
 import type { Section } from "@/components/erp/ModuleLayout";
 import * as R from "@/components/reports/report-sections";
@@ -14,7 +15,9 @@ export const reportSections: Sec[] = [
   { slug: "inventory", label: "Inventory", group: "Operations", component: R.InventoryReports, description: "Current stock, valuation, movement, low/dead stock, velocity and ageing." },
   { slug: "manufacturing", label: "Manufacturing", group: "Operations", component: R.ManufacturingReports, description: "Production output, wastage and BOM costing." },
   { slug: "accounting", label: "Accounting", group: "Finance", component: R.AccountingReports, description: "Profit & loss, trial balance and balance summary." },
-  { slug: "gst", label: "GST", group: "Finance", component: R.GstReports, description: "Output GST, input GST and HSN summary." },
+  ...(company.gstRegistered
+    ? [{ slug: "gst", label: "GST", group: "Finance", component: R.GstReports, description: "Output GST, input GST and HSN summary." }]
+    : []),
   { slug: "profitability", label: "Profitability", group: "Finance", component: R.ProfitabilityReports, description: "Product, customer and category profitability." },
   { slug: "employees", label: "Employees", group: "People", component: R.EmployeeReports, description: "Employee directory, headcount and attendance." },
   { slug: "payroll", label: "Payroll", group: "People", component: R.PayrollReports, description: "Payroll by month, statutory deductions and department cost." },

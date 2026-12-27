@@ -1,3 +1,5 @@
+import { company } from "@/config/company";
+import { salesTaxRate } from "@/lib/tax-rate";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -116,7 +118,7 @@ function mapQuotation(q: any): LiveQuotation {
       rate: Number(l.unit_price) || 0,
       defaultRate: Number(l.unit_price) || 0,
       discount: Number(l.discount_percentage) || 0,
-      tax: Number(l.tax_rate) || 18,
+      tax: salesTaxRate(l.tax_rate),
     })),
     total: Number(q.total_amount) || 0,
     status: q.status as QuoteStatus,
@@ -140,7 +142,7 @@ function templateToLines(t: LiveTemplate): Line[] {
     rate: Number(l.unit_price) || 0,
     defaultRate: Number(l.unit_price) || 0,
     discount: Number(l.discount_percentage) || 0,
-    tax: Number(l.tax_rate) || 18,
+    tax: salesTaxRate(l.tax_rate),
   }));
 }
 
@@ -634,7 +636,7 @@ export function QuoteTemplates() {
           name: x.name,
           unit: x.uom_code || "Nos",
           price: Number(x.selling_price) || 0,
-          tax: Number(x.default_tax_rate) || 18,
+          tax: salesTaxRate(x.default_tax_rate),
         })),
       );
     } catch {
@@ -696,7 +698,7 @@ export function QuoteTemplates() {
           quantity: Number(l.quantity) || 1,
           unit_price: Number(l.unit_price) || 0,
           discount_percentage: Number(l.discount_percentage) || 0,
-          tax_rate: Number(l.tax_rate) || 18,
+          tax_rate: salesTaxRate(l.tax_rate),
         })),
       };
       if (editingTpl.id) {
@@ -849,7 +851,7 @@ export function QuoteTemplates() {
                       <TableHead className="min-w-52">Product</TableHead>
                       <TableHead className="w-24 text-right">Qty</TableHead>
                       <TableHead className="w-28 text-right">Rate (₹)</TableHead>
-                      <TableHead className="w-24 text-right">Tax %</TableHead>
+                      {company.gstRegistered ? <TableHead className="w-24 text-right">Tax %</TableHead> : null}
                       <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
@@ -913,6 +915,7 @@ export function QuoteTemplates() {
                             }}
                           />
                         </TableCell>
+                        {company.gstRegistered ? (
                         <TableCell>
                           <Input
                             type="number"
@@ -927,6 +930,7 @@ export function QuoteTemplates() {
                             }}
                           />
                         </TableCell>
+                        ) : null}
                         <TableCell>
                           <Button
                             type="button"
