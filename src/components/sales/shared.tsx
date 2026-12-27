@@ -1111,51 +1111,37 @@ export function printDocumentSheet(opts: {
   const t = totals(opts.lines, opts.received ?? 0);
   const rawSum = t.sub + t.tax;
   const roundOff = t.grand - rawSum;
-  const inter = (opts.partyGstin || "").trim().length >= 2 && !(opts.partyGstin || "").startsWith(company.stateCode);
-  const biz = opts.bizSettings || {};
-  const billingAddr = String(biz["billing_address"] || company.location || "");
-  const shippingAddr = String(biz["shipping_address"] || billingAddr);
-  const bankDetails = String(biz["bank_details"] || "Federal Bank · A/c XXXX4821 · IFSC FDRL0001021");
-  const upiId = String(biz["upi_id"] || "");
-  const footerNote = String(biz["footer_note"] || defaultTerms);
-  const sigLabel = String(biz["authorized_signatory_label"] || "Authorized Signatory");
   const tr = opts.transportDetails || {};
 
   const rowsHtml = opts.lines
     .map((l, idx) => {
-      const taxable = lineAmount(l);
-      const taxAmt = lineTax(l);
-      const lineTotal = taxable + taxAmt;
-      const halfTax = taxAmt / 2;
+      const amt = lineAmount(l);
+      const lineTotal = amt * (1 + l.tax / 100);
       return `<tr>
         <td class="num">${idx + 1}</td>
         <td><strong>${escapeHtml(l.name || "Item")}</strong>${l.description ? `<br/><span class="muted">${escapeHtml(l.description)}</span>` : ""}</td>
-        <td class="num">${escapeHtml((l as any).hsn || "3926")}</td>
-        <td class="num">${escapeHtml(l.qty)}</td>
-        <td>${escapeHtml(l.unit || "Nos")}</td>
+        <td class="num">${escapeHtml(l.qty)} ${escapeHtml(l.unit || "Nos")}</td>
         <td class="num">${escapeHtml(inr2(l.rate))}</td>
         <td class="num">${l.discount ? `${escapeHtml(l.discount)}%` : "—"}</td>
-        <td class="num">${escapeHtml(inr2(taxable))}</td>
-        ${inter
-          ? `<td class="num">${escapeHtml(inr2(taxAmt))} (${escapeHtml(l.tax)}%)</td>`
-          : `<td class="num">${escapeHtml(inr2(halfTax))}</td><td class="num">${escapeHtml(inr2(halfTax))}</td>`}
-        <td class="num" style="font-weight:600;">${escapeHtml(inr2(lineTotal))}</td>
+        <td class="num">${escapeHtml(l.tax)}%</td>
+        <td class="num">${escapeHtml(inr2(lineTotal))}</td>
       </tr>`;
     })
     .join("");
 
-  const transportLines = [
-    tr.deliveryMode ? `Mode: ${escapeHtml(tr.deliveryMode)}` : "",
-    tr.orderSource ? `Source: ${escapeHtml(tr.orderSource)}` : "",
-    tr.transportName ? `Carrier: ${escapeHtml(tr.transportName)}` : "",
-    tr.deliveryPerson ? `Person: ${escapeHtml(tr.deliveryPerson)}${tr.deliveryPersonPhone ? ` (${escapeHtml(tr.deliveryPersonPhone)})` : ""}` : "",
-    tr.deliveryLocation ? `Dest: ${escapeHtml(tr.deliveryLocation)}` : "",
-    tr.vehicleNumber ? `Vehicle: ${escapeHtml(tr.vehicleNumber)}` : "",
-    tr.trackingRef ? `Ref: ${escapeHtml(tr.trackingRef)}` : "",
-    tr.extraField5 ? `${escapeHtml(String(biz["transport_field_5_label"] || "Note"))}: ${escapeHtml(tr.extraField5)}` : "",
-  ].filter(Boolean);
+  const transportPairs: [string, string][] = [];
+  if (opts.shipToAddress && opts.shipToAddress !== opts.partyAddress) transportPairs.push(["Ship To", opts.shipToAddress]);
+  if (tr.deliveryMode) transportPairs.push(["Dispatch", tr.deliveryMode]);
+  if (tr.transportName) transportPairs.push(["Carrier", tr.transportName]);
+  if (tr.vehicleNumber) transportPairs.push(["Vehicle", tr.vehicleNumber]);
+  if (tr.deliveryPerson) {
+    transportPairs.push(["Delivery By", `${tr.deliveryPerson}${tr.deliveryPersonPhone ? ` (${tr.deliveryPersonPhone})` : ""}`]);
+  }
+  if (tr.deliveryLocation) transportPairs.push(["Destination", tr.deliveryLocation]);
+  if (tr.trackingRef) transportPairs.push(["Tracking / LR", tr.trackingRef]);
+  if (opts.paymentMode) transportPairs.push(["Payment Mode", opts.paymentMode]);
 
-  const metaHtml = (opts.extraMeta || [])
+  const metaHtml = [...(opts.extraMeta || []), ...transportPairs]
     .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`)
     .join("");
 
@@ -1163,115 +1149,56 @@ export function printDocumentSheet(opts: {
   const balDue = opts.received !== undefined ? Math.max(0, t.grand - opts.received) : t.grand;
   const currBal = prevBal + balDue;
 
+  const imgs = (opts.attachments || []).filter((a) => a.type === "Image" && a.fileUrl);
+  const imagesHtml = imgs.length
+    ? `<div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:10px;page-break-inside:avoid;">
+        <div class="muted" style="text-transform:uppercase;font-weight:600;margin-bottom:6px;">Attached Photos (${imgs.length})</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+          ${imgs
+            .map(
+              (img) => `<div style="border:1px solid #e2e8f0;border-radius:4px;padding:6px;text-align:center;">
+                <img src="${escapeHtml(img.fileUrl || "")}" alt="${escapeHtml(img.name)}" style="max-width:100%;max-height:200px;object-fit:contain;margin:0 auto 4px;display:block;" />
+                <div class="muted" style="font-size:10px;word-break:break-all;">${escapeHtml(img.name)}</div>
+              </div>`,
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
   const body = `
-    <div style="text-align:center;font-size:15px;font-weight:800;color:#1e40af;letter-spacing:0.06em;margin-bottom:6px;text-transform:uppercase;">${escapeHtml(opts.title)}</div>
-    <div style="border:1.5px solid #1e40af;border-radius:4px;overflow:hidden;">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #cbd5e1;background:#eff6ff;">
-        <div>
-          <div style="font-size:16px;font-weight:800;color:#1e40af;">${escapeHtml(company.name)}</div>
-          <div class="muted"><strong>Billing:</strong> ${escapeHtml(billingAddr)}</div>
-          <div class="muted"><strong>Shipping:</strong> ${escapeHtml(shippingAddr)}</div>
-          <div class="muted">Ph: ${escapeHtml(company.phone)} · Email: ${escapeHtml(company.email)} · GSTIN: <strong>${escapeHtml(company.gstin)}</strong></div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:13px;font-weight:700;color:#1e40af;">${escapeHtml(opts.number)}</div>
-          <div class="muted">Date: ${escapeHtml(opts.date)}</div>
-        </div>
+    <div class="grid-box">
+      <div>
+        <div class="muted" style="text-transform:uppercase;font-weight:600;margin-bottom:4px;">Bill To</div>
+        <div style="font-weight:700;font-size:13px;">${escapeHtml(opts.partyName)}</div>
+        ${opts.partyAddress ? `<div>${escapeHtml(opts.partyAddress)}</div>` : ""}
+        ${opts.partyPhone ? `<div class="muted">Ph: ${escapeHtml(opts.partyPhone)}</div>` : ""}
+        ${opts.partyGstin ? `<div class="muted">GSTIN: ${escapeHtml(opts.partyGstin)}</div>` : ""}
       </div>
-
-      <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr 0.9fr;border-bottom:1px solid #cbd5e1;font-size:10.5px;">
-        <div style="padding:8px;border-right:1px solid #cbd5e1;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Bill To</div>
-          <div style="font-weight:700;">${escapeHtml(opts.partyName)}</div>
-          ${opts.partyAddress ? `<div>${escapeHtml(opts.partyAddress)}</div>` : ""}
-          ${opts.partyPhone ? `<div class="muted">Ph: ${escapeHtml(opts.partyPhone)}</div>` : ""}
-          ${opts.partyGstin ? `<div class="muted">GSTIN: ${escapeHtml(opts.partyGstin)}</div>` : ""}
-        </div>
-        <div style="padding:8px;border-right:1px solid #cbd5e1;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Ship To</div>
-          <div>${escapeHtml(opts.shipToAddress || opts.partyAddress || opts.partyName)}</div>
-        </div>
-        <div style="padding:8px;border-right:1px solid #cbd5e1;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Transportation Details</div>
-          ${transportLines.length ? transportLines.map((x) => `<div>${x}</div>`).join("") : '<div class="muted">Standard dispatch</div>'}
-        </div>
-        <div style="padding:8px;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Document Details</div>
-          <div><strong>No:</strong> ${escapeHtml(opts.number)}</div>
-          <div><strong>Date:</strong> ${escapeHtml(opts.date)}</div>
-          ${metaHtml}
-        </div>
-      </div>
-
-      <table style="margin-bottom:0;font-size:10px;">
-        <thead>
-          <tr>
-            <th class="num">#</th>
-            <th>Item name</th>
-            <th class="num">HSN</th>
-            <th class="num">Qty</th>
-            <th>Unit</th>
-            <th class="num">Price/Unit</th>
-            <th class="num">Disc</th>
-            <th class="num">Taxable</th>
-            ${inter ? '<th class="num">IGST</th>' : '<th class="num">CGST</th><th class="num">SGST</th>'}
-            <th class="num">Total</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml || '<tr><td colspan="11">No line items</td></tr>'}</tbody>
-      </table>
-
-      <div style="display:grid;grid-template-columns:1.3fr 1fr;border-top:1px solid #1e40af;">
-        <div style="padding:8px 10px;border-right:1px solid #cbd5e1;font-size:10.5px;">
-          <div><strong>Amount in Words:</strong><br/>${escapeHtml(inrWords(t.grand))}</div>
-          ${opts.paymentMode ? `<div style="margin-top:6px;"><strong>Payment Mode:</strong> ${escapeHtml(opts.paymentMode)}</div>` : ""}
-        </div>
-        <div style="font-size:10.5px;">
-          <div class="totals-row"><span>Sub Total</span><span class="num">${escapeHtml(inr2(t.sub))}</span></div>
-          <div class="totals-row"><span>Total Tax</span><span class="num">${escapeHtml(inr2(t.tax))}</span></div>
-          <div class="totals-row"><span>Round off</span><span class="num">${escapeHtml(inr2(roundOff))}</span></div>
-          <div class="totals-row grand"><span>Total</span><span class="num">${escapeHtml(inr(t.grand))}</span></div>
-          ${opts.received !== undefined ? `<div class="totals-row"><span>Received</span><span class="num">${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance</span><span class="num">${escapeHtml(inr(balDue))}</span></div>` : ""}
-          ${opts.showPreviousBalance ? `<div class="totals-row"><span>Previous Balance</span><span class="num">${escapeHtml(inr2(prevBal))}</span></div><div class="totals-row" style="font-weight:700;"><span>Current Balance</span><span class="num">${escapeHtml(inr2(currBal))}</span></div>` : ""}
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1.2fr 0.9fr;border-top:1px solid #cbd5e1;font-size:10px;background:#f8fafc;">
-        <div style="padding:8px;border-right:1px solid #cbd5e1;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Bank Details</div>
-          <div>${escapeHtml(bankDetails)}</div>
-          ${upiId ? `<div class="muted" style="margin-top:3px;"><strong>UPI / SCAN TO PAY:</strong> ${escapeHtml(upiId)}</div>` : ""}
-        </div>
-        <div style="padding:8px;border-right:1px solid #cbd5e1;">
-          <div style="font-weight:700;color:#1e40af;margin-bottom:2px;">Terms & Conditions</div>
-          <div style="white-space:pre-line;">${escapeHtml(footerNote)}</div>
-        </div>
-        <div style="padding:8px;display:flex;flex-direction:column;justify-content:space-between;text-align:center;">
-          <div style="font-weight:700;color:#1e40af;">For: ${escapeHtml(company.name)}</div>
-          <div style="margin-top:26px;border-top:1px dashed #64748b;padding-top:3px;font-weight:600;">${escapeHtml(sigLabel)}</div>
-        </div>
+      <div>
+        <div class="muted" style="text-transform:uppercase;font-weight:600;margin-bottom:4px;">Document Details</div>
+        <div><strong>Number:</strong> ${escapeHtml(opts.number)}</div>
+        <div><strong>Date:</strong> ${escapeHtml(opts.date)}</div>
+        ${metaHtml}
       </div>
     </div>
-    ${(() => {
-      const imgs = (opts.attachments || []).filter((a) => a.type === "Image" && a.fileUrl);
-      if (!imgs.length) return "";
-      const cards = imgs
-        .map(
-          (img) => `<div style="border:1px solid #cbd5e1;border-radius:4px;padding:6px;text-align:center;background:#fff;">
-            <img src="${escapeHtml(img.fileUrl || "")}" alt="${escapeHtml(img.name)}" style="max-width:100%;max-height:220px;object-fit:contain;margin:0 auto 4px;display:block;" />
-            <div style="font-size:10px;color:#475569;word-break:break-all;">${escapeHtml(img.name)}</div>
-          </div>`,
-        )
-        .join("");
-      return `<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:4px;padding:8px;page-break-inside:avoid;">
-        <div style="font-size:11px;font-weight:700;color:#1e40af;margin-bottom:6px;">Attached Images / Supporting Proofs (${imgs.length})</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">${cards}</div>
-      </div>`;
-    })()}`;
+    <table>
+      <thead><tr><th class="num">#</th><th>Item / Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">GST</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="7">No line items</td></tr>'}</tbody>
+    </table>
+    <div class="totals">
+      <div class="totals-row"><span>Taxable Value</span><span>${escapeHtml(inr2(t.sub))}</span></div>
+      <div class="totals-row"><span>Total GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>
+      ${Math.abs(roundOff) >= 0.005 ? `<div class="totals-row"><span>Round off</span><span>${escapeHtml(inr2(roundOff))}</span></div>` : ""}
+      <div class="totals-row grand"><span>Grand Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
+      ${opts.received !== undefined ? `<div class="totals-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="totals-row"><span>Balance Due</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
+      ${opts.showPreviousBalance ? `<div class="totals-row"><span>Previous Balance</span><span>${escapeHtml(inr2(prevBal))}</span></div><div class="totals-row" style="font-weight:700;"><span>Current Balance</span><span>${escapeHtml(inr2(currBal))}</span></div>` : ""}
+    </div>
+    ${imagesHtml}`;
 
   openPrintHtml(`${opts.title} — ${opts.number}`, body, `${opts.number} · ${opts.date}`, {
     paper: opts.paper || "A4",
-    showLetterhead: false,
+    showLetterhead: true,
   });
 }
 
@@ -1289,7 +1216,6 @@ export function DocumentSheet({
   previousBalance,
   paymentMode,
   transportDetails,
-  bizSettings,
   extraMeta,
   attachments,
 }: {
@@ -1312,178 +1238,136 @@ export function DocumentSheet({
 }) {
   const c = customerInfo ?? customers.find((x) => String(x.id) === String(customerId)) ?? customers[0] ?? { name: "Customer", address: "—", gstin: "Unregistered", phone: "" };
   const t = totals(lines, received ?? 0);
-  const roundOff = t.grand - (t.sub + t.tax);
-  const inter = (c.gstin || "").trim().length >= 2 && !(c.gstin || "").startsWith(company.stateCode);
-  const biz = bizSettings || {};
-  const billingAddr = String(biz["billing_address"] || company.location || "");
-  const shippingAddr = String(biz["shipping_address"] || billingAddr);
-  const bankDetails = String(biz["bank_details"] || "Federal Bank · A/c XXXX4821 · IFSC FDRL0001021");
-  const upiId = String(biz["upi_id"] || "");
-  const footerNote = String(biz["footer_note"] || defaultTerms);
-  const sigLabel = String(biz["authorized_signatory_label"] || "Authorized Signatory");
   const balDue = received !== undefined ? Math.max(0, t.grand - received) : t.grand;
   const prevBal = Number(previousBalance || 0);
   const tr = transportDetails || {};
+  const hasTransport = Boolean(
+    (shipToAddress && shipToAddress !== c.address) ||
+    tr.deliveryMode ||
+    tr.transportName ||
+    tr.vehicleNumber ||
+    tr.deliveryPerson ||
+    tr.deliveryLocation ||
+    tr.trackingRef ||
+    paymentMode,
+  );
+  const imageAttachments = (attachments || []).filter((a) => a.type === "Image" && a.fileUrl);
 
   return (
-    <div className="overflow-hidden rounded-md border border-primary/40 bg-card text-xs shadow-sm">
-      <div className="bg-primary py-1.5 text-center text-sm font-bold tracking-wider text-primary-foreground uppercase">
-        {title}
-      </div>
-      <div className="flex flex-wrap justify-between gap-4 border-b border-border bg-primary/5 p-4">
+    <div className="rounded-md border border-border bg-card p-5 text-sm">
+      <div className="flex flex-wrap justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-start gap-3">
           <CompanyLogo className="h-12 w-12" />
-          <div className="space-y-0.5">
-            <p className="text-base font-bold text-primary">{company.name}</p>
-            <p className="text-muted-foreground"><span className="font-medium text-foreground">Billing:</span> {billingAddr}</p>
-            <p className="text-muted-foreground"><span className="font-medium text-foreground">Shipping:</span> {shippingAddr}</p>
-            <p className="text-muted-foreground">GSTIN {company.gstin} · {company.phone} · {company.email}</p>
+          <div>
+            <p className="text-base font-semibold">{company.name}</p>
+            <p className="text-xs text-muted-foreground">{company.location}</p>
+            <p className="text-xs text-muted-foreground">GSTIN {company.gstin} · {company.phone} · {company.email}</p>
           </div>
         </div>
         <div className="text-right">
-          <p className="text-sm font-bold text-primary">{number}</p>
-          <p className="text-muted-foreground">Date: {date}</p>
+          <p className="font-semibold tracking-wide text-accent">{title}</p>
+          <p className="font-medium">{number}</p>
+          <p className="text-xs text-muted-foreground">{date}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-        <div className="p-3 space-y-0.5">
-          <p className="font-semibold text-primary">Bill To</p>
-          <p className="font-semibold">{c.name}</p>
+      <div className="grid gap-4 py-4 sm:grid-cols-2">
+        <div>
+          <p className="text-xs text-muted-foreground">Bill to</p>
+          <p className="font-medium">{c.name}</p>
           <p className="text-muted-foreground">{c.address || "—"}</p>
-          {c.phone ? <p className="text-muted-foreground">Ph: {c.phone}</p> : null}
-          <p className="font-mono text-[11px] text-muted-foreground">GSTIN: {c.gstin ?? "Unregistered"}</p>
+          {c.phone ? <p className="text-xs text-muted-foreground">Ph: {c.phone}</p> : null}
+          <p className="font-mono text-xs">{c.gstin ?? "Unregistered"}</p>
         </div>
-        <div className="p-3 space-y-0.5">
-          <p className="font-semibold text-primary">Ship To</p>
-          <p className="text-muted-foreground">{shipToAddress || c.address || c.name}</p>
-        </div>
-        <div className="p-3 space-y-0.5">
-          <p className="font-semibold text-primary">Transportation Details</p>
-          {tr.deliveryMode ? <p>Mode: {tr.deliveryMode}</p> : null}
-          {tr.orderSource ? <p>Source: {tr.orderSource}</p> : null}
-          {tr.transportName ? <p>Carrier: {tr.transportName}</p> : null}
-          {tr.deliveryPerson ? <p>Person: {tr.deliveryPerson}{tr.deliveryPersonPhone ? ` (${tr.deliveryPersonPhone})` : ""}</p> : null}
-          {tr.deliveryLocation ? <p>Dest: {tr.deliveryLocation}</p> : null}
-          {tr.vehicleNumber ? <p>Vehicle: {tr.vehicleNumber}</p> : null}
-          {!tr.deliveryMode && !tr.transportName ? <p className="text-muted-foreground">Standard dispatch</p> : null}
-        </div>
-        <div className="p-3 space-y-0.5">
-          <p className="font-semibold text-primary">Document Details</p>
-          <p><span className="text-muted-foreground">No:</span> {number}</p>
-          <p><span className="text-muted-foreground">Date:</span> {date}</p>
-          {extraMeta?.map(([k, v]) => <p key={k}><span className="text-muted-foreground">{k}:</span> {v}</p>)}
+        <div className="space-y-1 text-xs">
           {extra}
+          {extraMeta?.map(([k, v]) => <p key={k}><span className="text-muted-foreground">{k}:</span> {v}</p>)}
+          {hasTransport ? (
+            <div className="space-y-0.5 pt-1 text-muted-foreground">
+              {shipToAddress && shipToAddress !== c.address ? <p><span className="font-medium text-foreground">Ship To:</span> {shipToAddress}</p> : null}
+              {tr.deliveryMode ? <p><span className="font-medium text-foreground">Dispatch:</span> {tr.deliveryMode}{tr.transportName ? ` · ${tr.transportName}` : ""}</p> : null}
+              {tr.vehicleNumber ? <p><span className="font-medium text-foreground">Vehicle:</span> {tr.vehicleNumber}</p> : null}
+              {tr.deliveryPerson ? <p><span className="font-medium text-foreground">Delivery By:</span> {tr.deliveryPerson}{tr.deliveryPersonPhone ? ` (${tr.deliveryPersonPhone})` : ""}</p> : null}
+              {tr.deliveryLocation ? <p><span className="font-medium text-foreground">Destination:</span> {tr.deliveryLocation}</p> : null}
+              {tr.trackingRef ? <p><span className="font-medium text-foreground">Tracking / LR:</span> {tr.trackingRef}</p> : null}
+              {paymentMode ? <p><span className="font-medium text-foreground">Payment Mode:</span> {paymentMode}</p> : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
-            <TableRow className="bg-primary/10">
-              <TableHead>#</TableHead><TableHead>Item</TableHead><TableHead className="text-right">HSN</TableHead>
-              <TableHead className="text-right">Qty</TableHead><TableHead>Unit</TableHead><TableHead className="text-right">Rate</TableHead>
-              <TableHead className="text-right">Disc</TableHead><TableHead className="text-right">Taxable</TableHead>
-              {inter ? <TableHead className="text-right">IGST</TableHead> : <><TableHead className="text-right">CGST</TableHead><TableHead className="text-right">SGST</TableHead></>}
-              <TableHead className="text-right">Total</TableHead>
+            <TableRow>
+              <TableHead>#</TableHead><TableHead>Item</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Rate</TableHead><TableHead className="text-right">Disc</TableHead><TableHead className="text-right">Tax</TableHead><TableHead className="text-right">Amount</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {lines.map((l, i) => {
-              const taxable = lineAmount(l);
-              const taxAmt = lineTax(l);
-              return (
-                <TableRow key={i}>
-                  <TableCell>{i + 1}</TableCell>
-                  <TableCell>
-                    <div className="font-medium">{l.name}</div>
-                    {l.description ? <div className="text-[11px] text-muted-foreground">{l.description}</div> : null}
-                  </TableCell>
-                  <TableCell className="text-right tabular">{(l as any).hsn || "3926"}</TableCell>
-                  <TableCell className="text-right tabular">{l.qty}</TableCell>
-                  <TableCell>{l.unit}</TableCell>
-                  <TableCell className="text-right tabular">{inr2(l.rate)}</TableCell>
-                  <TableCell className="text-right tabular">{l.discount ? `${l.discount}%` : "—"}</TableCell>
-                  <TableCell className="text-right tabular">{inr2(taxable)}</TableCell>
-                  {inter ? (
-                    <TableCell className="text-right tabular">{inr2(taxAmt)}</TableCell>
-                  ) : (
-                    <>
-                      <TableCell className="text-right tabular">{inr2(taxAmt / 2)}</TableCell>
-                      <TableCell className="text-right tabular">{inr2(taxAmt / 2)}</TableCell>
-                    </>
-                  )}
-                  <TableCell className="text-right font-semibold tabular">{inr2(taxable + taxAmt)}</TableCell>
-                </TableRow>
-              );
-            })}
+            {lines.map((l, i) => (
+              <TableRow key={i}>
+                <TableCell>{i + 1}</TableCell>
+                <TableCell>
+                  <div>{l.name}</div>
+                  {l.description ? <div className="text-xs text-muted-foreground">{l.description}</div> : null}
+                </TableCell>
+                <TableCell className="text-right tabular">{l.qty} {l.unit}</TableCell>
+                <TableCell className="text-right tabular">{inr2(l.rate)}</TableCell>
+                <TableCell className="text-right tabular">{l.discount ? `${l.discount}%` : "—"}</TableCell>
+                <TableCell className="text-right tabular">{l.tax}%</TableCell>
+                <TableCell className="text-right tabular">{inr2(lineAmount(l))}</TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </div>
 
-      <div className="grid grid-cols-1 border-t border-primary/40 md:grid-cols-2">
-        <div className="border-b border-border p-3 md:border-b-0 md:border-r space-y-2">
-          <div>
-            <p className="font-semibold text-primary">Invoice Amount in Words</p>
-            <p className="text-foreground">{inrWords(t.grand)}</p>
-          </div>
-          {paymentMode ? <p><span className="font-semibold">Payment Mode:</span> {paymentMode}</p> : null}
+      <div className="ml-auto mt-4 max-w-xs space-y-1.5">
+        <Row k="Subtotal" v={inr2(t.gross)} />
+        <Row k="Discount" v={`− ${inr2(t.discount)}`} />
+        <Row k="Tax" v={inr2(t.tax)} />
+        <div className="flex justify-between border-t border-border pt-1.5 font-semibold">
+          <span>Grand total</span>
+          <span className="tabular">{inr(t.grand)}</span>
         </div>
-        <div className="p-3 space-y-1">
-          <Row k="Sub Total" v={inr2(t.sub)} />
-          <Row k="Total GST" v={inr2(t.tax)} />
-          <Row k="Round off" v={inr2(roundOff)} />
-          <div className="flex justify-between border-t border-border pt-1 text-sm font-bold text-primary"><span>Total</span><span className="tabular">{inr(t.grand)}</span></div>
-          {received !== undefined ? (
-            <>
-              <Row k="Received" v={inr(received)} />
-              <Row k="Balance" v={inr(balDue)} />
-            </>
-          ) : null}
-          {showPreviousBalance ? (
-            <>
-              <Row k="Previous Balance" v={inr2(prevBal)} />
-              <div className="flex justify-between font-semibold"><span>Current Balance</span><span className="tabular">{inr2(prevBal + balDue)}</span></div>
-            </>
-          ) : null}
-        </div>
+        {received !== undefined ? (
+          <>
+            <Row k="Received" v={inr(received)} />
+            <div className="flex justify-between font-semibold">
+              <span>Balance due</span>
+              <span className="tabular">{inr(balDue)}</span>
+            </div>
+          </>
+        ) : null}
+        {showPreviousBalance ? (
+          <>
+            <Row k="Previous balance" v={inr2(prevBal)} />
+            <div className="flex justify-between font-semibold">
+              <span>Current balance</span>
+              <span className="tabular">{inr2(prevBal + balDue)}</span>
+            </div>
+          </>
+        ) : null}
       </div>
 
-      <div className="grid grid-cols-1 divide-y divide-border border-t border-border bg-muted/20 md:grid-cols-3 md:divide-x md:divide-y-0">
-        <div className="p-3 space-y-1">
-          <p className="font-semibold text-primary">Bank Details</p>
-          <p className="text-muted-foreground">{bankDetails}</p>
-          {upiId ? <p className="font-mono text-[11px]">UPI (Scan to Pay in PDF): {upiId}</p> : null}
-        </div>
-        <div className="p-3 space-y-1">
-          <p className="font-semibold text-primary">Terms & Conditions</p>
-          <p className="whitespace-pre-line text-muted-foreground">{footerNote}</p>
-        </div>
-        <div className="flex flex-col justify-between p-3 text-center">
-          <p className="font-semibold text-primary">For: {company.name}</p>
-          <p className="mt-6 border-t border-dashed border-border pt-1 font-medium text-foreground">{sigLabel}</p>
-        </div>
-      </div>
-      {(attachments || []).some((a) => a.type === "Image" && a.fileUrl) ? (
-        <div className="border-t border-border p-3 bg-card">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-primary">
-            Attached Photos ({(attachments || []).filter((a) => a.type === "Image" && a.fileUrl).length})
+      {imageAttachments.length > 0 ? (
+        <div className="mt-4 border-t border-border pt-3">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Attached Photos ({imageAttachments.length})
           </p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-            {(attachments || [])
-              .filter((a) => a.type === "Image" && a.fileUrl)
-              .map((img) => (
-                <a
-                  key={img.id}
-                  href={img.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group overflow-hidden rounded border border-border bg-muted/20 p-1.5 text-center transition-colors hover:border-primary"
-                >
-                  <img src={img.fileUrl} alt={img.name} className="h-24 w-full rounded object-contain" />
-                  <p className="mt-1 truncate text-[10px] text-muted-foreground group-hover:text-foreground">{img.name}</p>
-                </a>
-              ))}
+            {imageAttachments.map((img) => (
+              <a
+                key={img.id}
+                href={img.fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group overflow-hidden rounded border border-border bg-muted/20 p-1.5 text-center transition-colors hover:border-primary"
+              >
+                <img src={img.fileUrl} alt={img.name} className="h-24 w-full rounded object-contain" />
+                <p className="mt-1 truncate text-[10px] text-muted-foreground group-hover:text-foreground">{img.name}</p>
+              </a>
+            ))}
           </div>
         </div>
       ) : null}

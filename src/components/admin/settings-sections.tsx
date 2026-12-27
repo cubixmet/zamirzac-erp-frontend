@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Cpu, KeyRound, Lock, Plug, RefreshCw, Shie
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Panel, StatusBadge } from "@/components/erp/primitives";
+import { QuickCreateBranchDialog } from "@/components/erp/QuickCreateModals";
 import { SectionHeader } from "@/components/erp/ModuleLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1318,6 +1319,7 @@ export function SystemSettings() {
     "Kozhikode Depot — Malabar sales",
     "Thrissur Branch — Central Kerala",
   ]);
+  const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [form, setForm] = useState({
     timezone: "Asia/Kolkata (IST, UTC+5:30)",
     date_format: "27 Sep 2026",
@@ -1328,7 +1330,7 @@ export function SystemSettings() {
   });
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  const loadBranches = () => {
     if (!getAccessToken()) return;
     api.get<any>("/branches/?active_only=true")
       .then((res) => {
@@ -1338,6 +1340,11 @@ export function SystemSettings() {
         }
       })
       .catch((err) => console.debug("Branches fetch deferred:", err));
+  };
+
+  useEffect(() => {
+    if (!getAccessToken()) return;
+    loadBranches();
 
     settingsApi.getSection("system")
       .then((data) => {
@@ -1398,7 +1405,14 @@ export function SystemSettings() {
           />
         </Panel>
       </Grid>
-      <Panel title="Branches & warehouses">
+      <Panel
+        title="Branches & warehouses"
+        actions={
+          <Button size="sm" variant="outline" onClick={() => setBranchModalOpen(true)}>
+            <Plus className="mr-1 size-3.5" /> Add branch
+          </Button>
+        }
+      >
         <ul className="grid gap-2 sm:grid-cols-3">
           {branches.map((w) => (
             <li key={w} className="rounded-md border border-border px-3 py-2 text-sm">
@@ -1407,6 +1421,13 @@ export function SystemSettings() {
           ))}
         </ul>
       </Panel>
+      <QuickCreateBranchDialog
+        open={branchModalOpen}
+        onOpenChange={setBranchModalOpen}
+        onCreated={() => {
+          loadBranches();
+        }}
+      />
     </>
   );
 }

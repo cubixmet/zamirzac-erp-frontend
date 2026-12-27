@@ -16,7 +16,6 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Field } from "@/components/sales/shared";
 import { activityLog, appUsers, logins, permActions, permModules, type AppUser, type Matrix, type Role } from "@/data/admin";
-import { departments } from "@/data/hr";
 import { logAudit } from "@/data/audit";
 import { rolesStore, useRolesList } from "@/lib/access";
 import { api, ApiError } from "@/lib/api";
@@ -28,6 +27,7 @@ const userBadge = (s: AppUser["status"]) => <StatusBadge status={s === "Active" 
 
 export function UsersPage() {
   const [rows, setRows] = useState(appUsers);
+  const [deptOptions, setDeptOptions] = useState<string[]>(["Management", "Sales", "Operations", "Finance", "HR", "Production", "IT"]);
   const [roles] = useRoles();
   const [activity, setActivity] = useState<AppUser | null>(null);
   const [reset, setReset] = useState<AppUser | null>(null);
@@ -52,6 +52,13 @@ export function UsersPage() {
     }).catch((err) => {
       console.debug("Backend users fetch deferred:", err);
     });
+    api.get<any>("/hr/departments/").then((res) => {
+      const list = Array.isArray(res) ? res : (res?.results ?? []);
+      const names = list.map((d: any) => d.name).filter(Boolean);
+      if (names.length > 0) {
+        setDeptOptions(names);
+      }
+    }).catch(() => {});
   }, []);
 
   const sendWelcomeEmail = async (u: AppUser) => {
@@ -107,7 +114,6 @@ export function UsersPage() {
         ]}
         detail={(u) => <DetailGrid items={[["Email", u.email], ["Phone", u.phone], ["Role", u.role], ["Department", u.dept], ["Last login", u.lastLogin], ["2-step verification", u.twoFactor ? "Enabled" : "Not enabled"], ["Status", userBadge(u.status)]]} />}
         form={(u) => {
-          const deptOptions = departments.length > 0 ? departments.map((d) => d.name) : ["Management", "Sales", "Operations", "Finance", "HR", "Production", "IT"];
           const defaultDept = u?.dept ?? deptOptions[0] ?? "Management";
           const defaultRole = u?.role ?? roles[0]?.name ?? "Administrator";
           return (

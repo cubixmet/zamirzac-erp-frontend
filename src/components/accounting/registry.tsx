@@ -5,6 +5,7 @@ import * as A from "./sections";
 export const accountingSections: (Section & { component: ComponentType; description: string })[] = [
   { slug: "", label: "Accounts Overview", group: "Overview", component: A.AccountsOverview, description: "Cash, bank, receivables, payables and profit at a glance." },
   { slug: "chart-of-accounts", label: "Chart of Accounts", group: "Setup", component: A.ChartOfAccounts, description: "Account hierarchy across assets, liabilities, equity, income and expenses." },
+  { slug: "fiscal-years", label: "Fiscal Years", group: "Setup", component: A.FiscalYearsPeriods, description: "Fiscal years, monthly accounting periods and period locking." },
   { slug: "journal-entries", label: "Journal Entries", group: "Transactions", component: A.JournalEntries, description: "Double-entry journal vouchers with debit and credit lines." },
   { slug: "cash-bank", label: "Cash & Bank", group: "Transactions", component: A.CashBank, description: "Cash and bank accounts, transactions, transfers and reconciliation." },
   { slug: "receipts", label: "Receipts", group: "Transactions", component: A.Receipts, description: "Customer receipts by NEFT, UPI, cheque and cash." },

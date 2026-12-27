@@ -784,6 +784,7 @@ export function CustomerPayments() {
   const [rows, setRows] = useState<CP[]>([]);
   const [customersList, setCustomersList] = useState<{ id: number; name: string }[]>([]);
   const [invoicesList, setInvoicesList] = useState<{ id: number; code: string; customer: number }[]>([]);
+  const [bankList, setBankList] = useState<{ id: number; name: string }[]>([]);
 
   const fetchPayments = () => {
     api.get<any>("/sales/payments/")
@@ -800,6 +801,7 @@ export function CustomerPayments() {
           invoiceId: p.invoice,
           amount: Number(p.amount) || 0,
           mode: p.payment_mode,
+          bankName: p.bank_account_name || (p.payment_mode === "Cash" ? "Cash" : "Bank"),
           ref: p.reference_number || "—",
           status: p.status as CP["status"],
         }));
@@ -820,6 +822,12 @@ export function CustomerPayments() {
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
         setInvoicesList(list.map((i: any) => ({ id: i.id, code: i.code, customer: i.customer })));
+      })
+      .catch(() => {});
+    api.get<any>("/finance/bank-accounts/")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.results ?? []);
+        setBankList(list.map((b: any) => ({ id: Number(b.id), name: b.bank_name || b.name })));
       })
       .catch(() => {});
   }, []);
@@ -889,11 +897,14 @@ export function CustomerPayments() {
           const selectedCustName = data["Customer"];
           const matchedCust = customersList.find((c) => c.name === selectedCustName) || customersList[0];
           const matchedInv = invoicesList.find((i) => i.code === data["Against invoice"]);
+          const mode = data["Mode"] || "NEFT";
+          const matchedBank = bankList.find((b) => b.name === data["Deposit bank"]);
           await api.post("/sales/payments/", {
             customer: matchedCust?.id || 1,
             invoice: matchedInv?.id || null,
+            bank_account: mode === "Cash" ? null : (matchedBank?.id ?? null),
             amount: amt,
-            payment_mode: data["Mode"] || "NEFT",
+            payment_mode: mode,
             reference_number: data["Reference / UTR"] || "",
             payment_date: new Date().toISOString().slice(0, 10),
             status: "Cleared",
@@ -907,10 +918,11 @@ export function CustomerPayments() {
             { label: "Against invoice", value: p?.invoice, options: invoicesList.map((i) => i.code) },
             { label: "Amount (₹)", value: p?.amount, type: "number" },
             { label: "Mode", value: p?.mode, options: ["NEFT", "UPI", "RTGS", "Cheque", "Cash"] },
+            { label: "Deposit bank", value: (p as any)?.bankName || bankList[0]?.name || "", options: bankList.map((b) => b.name) },
             { label: "Reference / UTR", value: p?.ref },
           ]} />
         )}
-        detail={(p) => <DetailGrid items={[["Customer", p.customer], ["Invoice", p.invoice], ["Date", p.date], ["Amount", inr(p.amount)], ["Mode", p.mode], ["Reference", p.ref], ["Status", <StatusBadge key="s" status={p.status} />]]} />}
+        detail={(p) => <DetailGrid items={[["Customer", p.customer], ["Invoice", p.invoice], ["Date", p.date], ["Amount", inr(p.amount)], ["Mode", p.mode], ["Deposited to", (p as any).bankName || "—"], ["Reference", p.ref], ["Status", <StatusBadge key="s" status={p.status} />]]} />}
         columns={[
           { key: "id", header: "Receipt", render: (p) => <span className="font-medium">{p.id}</span> },
           { key: "date", header: "Date", sort: (p) => p.iso, render: (p) => <M>{p.date}</M> },
