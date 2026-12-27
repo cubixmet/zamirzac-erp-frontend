@@ -803,7 +803,7 @@ export function QuickCreateBranchDialog({
   const [saving, setSaving] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [branchType, setBranchType] = useState("Warehouse");
+  const [branchType, setBranchType] = useState("DEPOT");
   const [city, setCity] = useState("");
   const [state, setState] = useState("Kerala");
   const [address, setAddress] = useState("");
@@ -860,7 +860,14 @@ export function QuickCreateBranchDialog({
               <Select value={branchType} onValueChange={setBranchType}>
                 <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {["Warehouse", "Branch", "Factory", "Headquarters"].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                  {[
+                    { value: "HQ", label: "Headquarters" },
+                    { value: "MANUFACTURING", label: "Manufacturing Unit" },
+                    { value: "DEPOT", label: "Depot / Sales Warehouse" },
+                    { value: "SALES_OFFICE", label: "Sales Office" },
+                  ].map((t) => (
+                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </label>

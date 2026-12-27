@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowDown, ArrowDownRight, ArrowUpRight, CheckCircle2, Factory, Layers, Pencil, Play, Plus, Trash2, XCircle } from "lucide-react";
+import { ArrowDown, ArrowDownRight, ArrowUpRight, CheckCircle2, Factory, Layers, NotebookPen, Pencil, Play, Plus, Trash2, XCircle } from "lucide-react";
+import { OrderHandoverModal, RichTextEditor, RichTextPreview } from "@/components/erp/RichTextEditor";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -26,7 +27,19 @@ const M = ({ children }: { children: React.ReactNode }) => <span className="text
 
 type LiveMfgItem = Item & { backendId?: number };
 type LiveBom = Bom & { backendId?: number; productName?: string; notes?: string };
-type LiveOrder = ProductionOrder & { backendId?: number; productId?: number; productName?: string; bomId?: number | null; lines?: any[]; branchId?: number | null };
+type LiveOrder = ProductionOrder & {
+  backendId?: number;
+  productId?: number;
+  productName?: string;
+  bomId?: number | null;
+  lines?: any[];
+  branchId?: number | null;
+  salesOrderId?: number | null;
+  salesOrderCode?: string;
+  customerId?: number | null;
+  handoverDoc?: string;
+  handoverCount?: number;
+};
 
 const unwrap = (res: any): any[] => (Array.isArray(res) ? res : (res?.results ?? []));
 
@@ -86,6 +99,11 @@ function mapApiOrder(o: any): LiveOrder {
     productName: o.product_name || o.product_code || "",
     bomId: o.bom ?? null,
     branchId: o.branch ?? null,
+    salesOrderId: o.sales_order ?? null,
+    salesOrderCode: o.sales_order_code || "",
+    customerId: o.customer ?? null,
+    handoverDoc: o.handover_doc || "",
+    handoverCount: Number(o.handover_notes_count) || 0,
     planned: Number(o.planned_quantity) || 0,
     produced: Number(o.produced_quantity) || 0,
     wastage: Number(o.wastage_quantity) || 0,
@@ -822,6 +840,8 @@ export function NewProductionOrder() {
   const [itemsList, setItemsList] = useState<LiveMfgItem[]>([]);
   const [bomsList, setBomsList] = useState<LiveBom[]>([]);
   const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [salesOrders, setSalesOrders] = useState<{ id: number; code: string; customer_name: string; handover_doc?: string }[]>([]);
+  const [salesOrderId, setSalesOrderId] = useState("none");
   const [userOptions, setUserOptions] = useState<{ id: number; name: string; department?: string }[]>([]);
   const [product, setProduct] = useState("");
   const [selectedBomId, setSelectedBomId] = useState("");
@@ -831,6 +851,7 @@ export function NewProductionOrder() {
   const [purpose, setPurpose] = useState("Stock replenishment");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
+  const [handoverDoc, setHandoverDoc] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -839,15 +860,27 @@ export function NewProductionOrder() {
       api.get<any>("/catalog/boms/?status=Active&page_size=100"),
       api.get<any>("/users/assignable/").catch(() => []),
       api.get<any>("/branches/?active_only=true&page_size=100").catch(() => []),
+      api.get<any>("/sales/orders/?page_size=100").catch(() => []),
     ])
-      .then(([itemsRes, bomsRes, usersRes, branchesRes]) => {
+      .then(([itemsRes, bomsRes, usersRes, branchesRes, soRes]) => {
         const mappedItems = unwrap(itemsRes).map(mapApiItem);
         const mappedBoms = unwrap(bomsRes).map(mapApiBom);
         const usersData = unwrap(usersRes);
         const branchData = unwrap(branchesRes);
+        const soData = unwrap(soRes);
 
         setItemsList(mappedItems);
         setBomsList(mappedBoms);
+        setSalesOrders(
+          soData
+            .filter((s: any) => !["Cancelled", "Invoiced"].includes(s.status))
+            .map((s: any) => ({
+              id: Number(s.id),
+              code: s.code || `SO-${s.id}`,
+              customer_name: s.customer_name || "Customer",
+              handover_doc: s.handover_doc || "",
+            })),
+        );
         setBranches(branchData.map((b: any) => ({ id: b.id, name: b.name })));
         if (branchData[0]) setBranchId(String(branchData[0].id));
 
@@ -895,10 +928,12 @@ export function NewProductionOrder() {
         order_date: date,
         status: status === "Planned" ? "Planned" : "Draft",
         notes,
+        handover_doc: handoverDoc,
         purpose_notes: purpose.trim() || "Stock replenishment",
       };
       if (branchId) payload.branch = Number(branchId);
       if (assignedId) payload.assigned_to = Number(assignedId);
+      if (salesOrderId && salesOrderId !== "none") payload.sales_order = Number(salesOrderId);
 
       const res = await api.post<any>("/manufacturing/orders/", payload);
       toast.success(`Production order ${res.code || "PRD"} saved as ${status}`);
@@ -985,11 +1020,46 @@ export function NewProductionOrder() {
                 </Field>
               )}
             </div>
+            {salesOrders.length > 0 && (
+              <Field label="Link Sales Order (optional)">
+                <Select
+                  value={salesOrderId}
+                  onValueChange={(val) => {
+                    setSalesOrderId(val);
+                    const matched = salesOrders.find((s) => String(s.id) === val);
+                    if (matched) {
+                      setPurpose(`${matched.code} · ${matched.customer_name}`);
+                      if (matched.handover_doc && !handoverDoc.trim()) {
+                        setHandoverDoc(matched.handover_doc);
+                      }
+                    }
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="Standalone / Stock run" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Standalone / Stock run</SelectItem>
+                    {salesOrders.map((s) => (
+                      <SelectItem key={s.id} value={String(s.id)}>
+                        {s.code} · {s.customer_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field label="Purpose / Order Ref">
               <Input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="e.g. Stock replenishment or Customer PO" />
             </Field>
-            <Field label="Notes">
-              <Textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Use St. Thomas HSS artwork v2" />
+            <Field label="Quick Notes">
+              <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Use St. Thomas HSS artwork v2" />
+            </Field>
+            <Field label="Rich-Text Design & Job Handover Brief">
+              <RichTextEditor
+                value={handoverDoc}
+                onChange={setHandoverDoc}
+                minHeightClass="min-h-24"
+                placeholder="Format card specs, colours, lanyard sizes, proof URLs, pending steps so the next designer/operator knows everything..."
+              />
             </Field>
           </div>
         </Panel>
@@ -1018,6 +1088,7 @@ export function ProductionOrders() {
   const [view, setView] = useState<LiveOrder | null>(null);
   const [complete, setComplete] = useState<LiveOrder | null>(null);
   const [cancel, setCancel] = useState<LiveOrder | null>(null);
+  const [handoverTarget, setHandoverTarget] = useState<LiveOrder | null>(null);
 
   const fetchAll = () => {
     Promise.all([
@@ -1121,6 +1192,12 @@ export function ProductionOrders() {
           />
         )}
         extraActions={[
+          {
+            label: "Job handover notes",
+            icon: <NotebookPen className="size-4 text-accent" />,
+            show: (p) => !!p.backendId,
+            onClick: setHandoverTarget,
+          },
           { label: "Plan", show: (p) => canEditMfg && p.status === "Draft", onClick: (p) => setStatus(p, "Planned") },
           {
             label: "Start production",
@@ -1174,6 +1251,7 @@ export function ProductionOrders() {
                   ["Wastage", qty(view.wastage)],
                   ["Production date", view.date],
                   ["Batch", view.batch],
+                  ...(view.salesOrderCode ? [["Linked Sales Order", view.salesOrderCode] as [string, string]] : []),
                 ]}
               />
               {view.notes ? (
@@ -1181,6 +1259,26 @@ export function ProductionOrders() {
                   <M>Notes:</M> {view.notes}
                 </p>
               ) : null}
+              <div className="rounded-md border border-border p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Design &amp; Production Handover Brief ({view.handoverCount || 0} logs)
+                  </p>
+                  {view.backendId ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setHandoverTarget(view);
+                        setView(null);
+                      }}
+                    >
+                      <NotebookPen className="mr-1 size-3.5" /> Open Handover Log
+                    </Button>
+                  ) : null}
+                </div>
+                <RichTextPreview html={view.handoverDoc} />
+              </div>
               {(() => {
                 const matchedBom = boms.find((bm) => bm.product === view.product);
                 return (
@@ -1239,6 +1337,18 @@ export function ProductionOrders() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {handoverTarget?.backendId ? (
+        <OrderHandoverModal
+          open={!!handoverTarget}
+          onOpenChange={(open) => !open && setHandoverTarget(null)}
+          kind="production_order"
+          orderId={handoverTarget.backendId}
+          orderCode={handoverTarget.id}
+          subtitle={`${resolveProductName(handoverTarget.product, handoverTarget.productName, items)} · ${handoverTarget.customer}`}
+          canEdit={canEditMfg || canCreate}
+          onSaved={fetchAll}
+        />
+      ) : null}
     </>
   );
 }
@@ -1296,6 +1406,9 @@ function CompletionDialog({
   );
   const [produced, setProduced] = useState(order.planned);
   const [wastageQty, setWastageQty] = useState(0);
+  const [reserveExcessQty, setReserveExcessQty] = useState(0);
+  const [reserveBoxLoc, setReserveBoxLoc] = useState("");
+  const [reserveNotes, setReserveNotes] = useState("");
   const [result, setResult] = useState<{ before: Record<string, number>; after: Record<string, number> } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const fg = items.find((i) => i.code === order.product) || {
@@ -1314,6 +1427,11 @@ function CompletionDialog({
         produced_quantity: produced,
         wastage_quantity: wastageQty,
       };
+      if (reserveExcessQty > 0 && reserveBoxLoc.trim()) {
+        payload.reserve_excess_quantity = reserveExcessQty;
+        payload.reserve_storage_location = reserveBoxLoc.trim();
+        payload.reserve_notes = reserveNotes.trim();
+      }
 
       const consumptions = linesToRender
         .filter((l) => l.itemId)
@@ -1461,6 +1579,38 @@ function CompletionDialog({
                 </div>
               </div>
             </div>
+            {(order.customerId || order.salesOrderId) ? (
+              <div className="rounded-md border border-dashed border-border bg-muted/20 p-3">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Optional: Store extra / buffer units in Customer Reserve Box
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Extra buffer qty (stored)">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={reserveExcessQty}
+                      onChange={(e) => setReserveExcessQty(Math.max(0, Number(e.target.value)))}
+                      placeholder="e.g. 100"
+                    />
+                  </Field>
+                  <Field label="Box / Rack location">
+                    <Input
+                      value={reserveBoxLoc}
+                      onChange={(e) => setReserveBoxLoc(e.target.value)}
+                      placeholder="e.g. Rack A2 · Box #14"
+                    />
+                  </Field>
+                  <Field label="Reserve remarks">
+                    <Input
+                      value={reserveNotes}
+                      onChange={(e) => setReserveNotes(e.target.value)}
+                      placeholder="Extra buffer cards"
+                    />
+                  </Field>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
         <DialogFooter>

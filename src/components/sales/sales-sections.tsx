@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Bell, CheckCircle2, Download, FileText, Plus, Printer, Send } from "lucide-react";
+import { ArrowLeft, Bell, CheckCircle2, Download, FileText, NotebookPen, Plus, Printer, Send } from "lucide-react";
+import { OrderHandoverModal, RichTextPreview } from "@/components/erp/RichTextEditor";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis, Area, AreaChart } from "recharts";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
@@ -14,6 +15,7 @@ import { escapeHtml, inr } from "@/lib/format";
 import { dayOffset } from "@/data/finance";
 import { lineAmount, lineTax, type Attachment, type Invoice } from "@/data/sales";
 import { api, resolveMediaUrl, salesApi, settingsApi } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { currentUser } from "@/lib/user";
 import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
@@ -33,6 +35,7 @@ function InvoiceLink({ id }: { id: string }) {
 }
 
 export function SalesOverview() {
+  const canCreate = useCan("Create", "Sales");
   const [invoicesList, setInvoicesList] = useState<Invoice[]>([]);
   const [returnsList, setReturnsList] = useState<any[]>([]);
 
@@ -125,7 +128,22 @@ export function SalesOverview() {
 
   return (
     <>
-      <SectionHeader title="Sales overview" description="Live analytics from sales invoices and orders" actions={<><ExportButtons /><Button size="sm" asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}><Plus className="size-4" /> New invoice</Link></Button></>} />
+      <SectionHeader
+        title="Sales overview"
+        description="Live analytics from sales invoices and orders"
+        actions={
+          <>
+            <ExportButtons />
+            {canCreate ? (
+              <Button size="sm" asChild>
+                <Link to="/sales/$section" params={{ section: "new-invoice" }}>
+                  <Plus className="size-4" /> New invoice
+                </Link>
+              </Button>
+            ) : null}
+          </>
+        }
+      />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <KpiCard label="Today's sales" value={inr(today)} hint={todayStr} />
         <KpiCard label="Monthly sales" value={inr(month)} tone="up" />
@@ -176,6 +194,7 @@ export function SalesOverview() {
 
 export function SalesInvoices() {
   const nav = useNavigate();
+  const canCreate = useCan("Create", "Sales");
   const { nonGstMode } = useNonGstMode();
   const [rows, setRows] = useState<(Invoice & { backendId?: number })[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -280,11 +299,13 @@ export function SalesInvoices() {
                 <Bell className="size-4" /> Send Reminders
               </Button>
             ) : null}
-            <Button size="sm" asChild>
-              <Link to="/sales/$section" params={{ section: "new-invoice" }}>
-                <Plus className="size-4" /> {nonGstMode ? "New Non-GST bill" : "New invoice"}
-              </Link>
-            </Button>
+            {canCreate ? (
+              <Button size="sm" asChild>
+                <Link to="/sales/$section" params={{ section: "new-invoice" }}>
+                  <Plus className="size-4" /> {nonGstMode ? "New Non-GST bill" : "New invoice"}
+                </Link>
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -529,11 +550,17 @@ type SO = {
   items: number;
   total: number;
   status: "Draft" | "Confirmed" | "In production" | "Ready to dispatch" | "Delivered" | "Cancelled";
+  handoverDoc?: string;
+  handoverCount?: number;
+  linkedProduction?: any[];
 };
 
 export function SalesOrders() {
+  const canEdit = useCan("Edit", "Sales");
+  const canCreate = useCan("Create", "Sales");
   const [rows, setRows] = useState<SO[]>([]);
   const [customersList, setCustomersList] = useState<{ id: number; name: string }[]>([]);
+  const [handoverTarget, setHandoverTarget] = useState<SO | null>(null);
 
   const fetchOrders = () => {
     api.get<any>("/sales/orders/")
@@ -550,6 +577,9 @@ export function SalesOrders() {
           items: (o.lines || []).length,
           total: Number(o.total_amount) || 0,
           status: o.status as SO["status"],
+          handoverDoc: o.handover_doc || "",
+          handoverCount: Number(o.handover_notes_count) || 0,
+          linkedProduction: o.linked_production_orders || [],
         }));
         setRows(mapped);
       })
@@ -583,6 +613,12 @@ export function SalesOrders() {
         search={(o) => `${o.id} ${o.customer}`}
         filters={[{ label: "Status", get: (o) => o.status }]}
         extraActions={[
+          {
+            label: "Job handover notes",
+            icon: <NotebookPen className="size-4 text-accent" />,
+            show: (o) => !!o.backendId,
+            onClick: setHandoverTarget,
+          },
           {
             label: "Convert to invoice",
             icon: <FileText className="size-4" />,
@@ -651,6 +687,31 @@ export function SalesOrders() {
         detail={(o) => (
           <div className="space-y-4">
             <DetailGrid items={[["Customer", o.customer], ["Order date", o.date], ["Delivery by", o.delivery], ["Items", String(o.items)], ["Total", inr(o.total)], ["Status", <StatusBadge key="s" status={o.status} />]]} />
+            {(o.linkedProduction || []).length > 0 && (
+              <div className="rounded-md border border-border p-3">
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked Production Runs</p>
+                <div className="flex flex-wrap gap-2">
+                  {o.linkedProduction?.map((po: any) => (
+                    <span key={po.id} className="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-1 text-xs font-medium">
+                      {po.code} <StatusBadge status={po.status} />
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="rounded-md border border-border p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Design &amp; Production Handover Brief ({o.handoverCount || 0} logs)
+                </p>
+                {o.backendId && (
+                  <Button size="sm" variant="outline" onClick={() => setHandoverTarget(o)}>
+                    <NotebookPen className="mr-1 size-3.5" /> Open Handover Log
+                  </Button>
+                )}
+              </div>
+              <RichTextPreview html={o.handoverDoc} />
+            </div>
             {!["Invoiced", "Cancelled"].includes(o.status) && (
               <Button
                 className="w-full"
@@ -685,6 +746,18 @@ export function SalesOrders() {
           { key: "status", header: "Status", render: (o) => <StatusBadge status={o.status} /> },
         ]}
       />
+      {handoverTarget?.backendId ? (
+        <OrderHandoverModal
+          open={!!handoverTarget}
+          onOpenChange={(open) => !open && setHandoverTarget(null)}
+          kind="sales_order"
+          orderId={handoverTarget.backendId}
+          orderCode={handoverTarget.id}
+          subtitle={`${handoverTarget.customer} · ${handoverTarget.status}`}
+          canEdit={canEdit || canCreate}
+          onSaved={fetchOrders}
+        />
+      ) : null}
     </>
   );
 }

@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, ApiError, getStoredUser, purchasesApi, resolveMediaUrl } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
@@ -30,12 +31,35 @@ const M = ({ children }: { children: React.ReactNode }) => <span className="text
 
 export function PurchaseDashboard() {
   const { bills } = useOps();
+  const canCreate = useCan("Create", "Purchase");
   const monthly = [["Apr", 1840000], ["May", 2120000], ["Jun", 1960000], ["Jul", 2480000], ["Aug", 2710000], ["Sep", sum(bills, (b) => b.total)]].map(([m, v]) => ({ m, v }));
   const bySup = Object.values(bills.reduce<Record<string, { name: string; v: number }>>((a, b) => { (a[b.supplier] ??= { name: b.supplier, v: 0 }).v += b.total; return a; }, {})).sort((a, b) => b.v - a.v);
   const byCat = Object.values(bills.flatMap((b) => b.lines).reduce<Record<string, { name: string; value: number }>>((a, l) => { const c = items.find((i) => i.code === l.code)?.category ?? "Other"; (a[c] ??= { name: c, value: 0 }).value += l.qty * l.rate; return a; }, {}));
   return (
     <>
-      <SectionHeader title="Purchase dashboard" description="September 2026 · all warehouses" actions={<><ExportButtons /><Button size="sm" variant="outline" asChild><Link to="/purchase/$section" params={{ section: "ai-documents" }}><Sparkles className="size-4" /> Process bill with AI</Link></Button><Button size="sm" asChild><Link to="/purchase/$section" params={{ section: "new-order" }}><Plus className="size-4" /> New purchase order</Link></Button></>} />
+      <SectionHeader
+        title="Purchase dashboard"
+        description="September 2026 · all warehouses"
+        actions={
+          <>
+            <ExportButtons />
+            {canCreate ? (
+              <>
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/purchase/$section" params={{ section: "ai-documents" }}>
+                    <Sparkles className="size-4" /> Process bill with AI
+                  </Link>
+                </Button>
+                <Button size="sm" asChild>
+                  <Link to="/purchase/$section" params={{ section: "new-order" }}>
+                    <Plus className="size-4" /> New purchase order
+                  </Link>
+                </Button>
+              </>
+            ) : null}
+          </>
+        }
+      />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <KpiCard label="Total purchases" value={inr(sum(bills, (b) => b.total))} hint="+6.1% vs Aug" />
         <KpiCard label="Pending POs" value={String(purchaseOrders.filter((p) => p.status === "Sent" || p.status === "Partially Received").length)} hint={inr(sum(purchaseOrders.filter((p) => p.status === "Sent" || p.status === "Partially Received"), (p) => p.total))} />
@@ -316,9 +340,25 @@ export function PurchaseOrders() {
     }
   };
 
+  const canCreate = useCan("Create", "Purchase");
+  const canEdit = useCan("Edit", "Purchase");
+
   return (
     <>
-      <SectionHeader title="Purchase orders" description="Orders placed with suppliers and their receipt status." actions={<><ExportButtons exportEndpoint="/purchases/orders/export/" filenamePrefix="purchase_orders" moduleName="Purchase" /><Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}><Plus className="size-4" /> New purchase order</Button></>} />
+      <SectionHeader
+        title="Purchase orders"
+        description="Orders placed with suppliers and their receipt status."
+        actions={
+          <>
+            <ExportButtons exportEndpoint="/purchases/orders/export/" filenamePrefix="purchase_orders" moduleName="Purchase" />
+            {canCreate ? (
+              <Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-order" } })}>
+                <Plus className="size-4" /> New purchase order
+              </Button>
+            ) : null}
+          </>
+        }
+      />
       <DataTable rows={rows} getId={(p) => p.id} entity="purchase order" search={(p) => `${p.id} ${p.supplier}`} date={(p) => p.iso}
         filters={[{ label: "Statuses", get: (p) => p.status }, { label: "Suppliers", get: (p) => p.supplier }]} removeLabel="Delete"
         onDelete={handleDeleteOrder}
@@ -333,7 +373,7 @@ export function PurchaseOrders() {
           {
             label: "Convert to bill",
             icon: <FileText className="size-4" />,
-            show: (p) => p.status !== "Cancelled",
+            show: (p) => canCreate && p.status !== "Cancelled",
             onClick: (p) => {
               if (typeof sessionStorage !== "undefined") {
                 sessionStorage.setItem("pending_po_convert", String(p.backendId || p.id));
@@ -341,7 +381,7 @@ export function PurchaseOrders() {
               nav({ to: "/purchase/$section", params: { section: "new-bill" } });
             },
           },
-          { label: "Mark as received", icon: <Check className="size-4" />, show: (p) => p.status === "Sent" || p.status === "Partially Received", onClick: async (p) => {
+          { label: "Mark as received", icon: <Check className="size-4" />, show: (p) => canEdit && (p.status === "Sent" || p.status === "Partially Received"), onClick: async (p) => {
             try {
               await api.patch(`/purchases/orders/${p.backendId || p.id}/`, { status: "Received" });
               toast.success(`${p.id} marked as received`);
@@ -350,7 +390,7 @@ export function PurchaseOrders() {
               toast.error(err?.message || "Failed to update status");
             }
           } },
-          { label: "Send to supplier", icon: <Send className="size-4" />, show: (p) => p.status === "Draft" || p.status === "Sent", onClick: async (p) => {
+          { label: "Send to supplier", icon: <Send className="size-4" />, show: (p) => canEdit && (p.status === "Draft" || p.status === "Sent"), onClick: async (p) => {
             try {
               const res = await purchasesApi.sendPurchaseOrder(p.backendId || p.id);
               toast.success(res.message || `${p.id} sent to supplier via email`);
@@ -359,7 +399,7 @@ export function PurchaseOrders() {
               toast.error(err?.message || "Failed to dispatch purchase order email");
             }
           } },
-          { label: "Cancel order", icon: <X className="size-4" />, show: (p) => p.status !== "Cancelled" && p.status !== "Received", onClick: async (p) => {
+          { label: "Cancel order", icon: <X className="size-4" />, show: (p) => canEdit && p.status !== "Cancelled" && p.status !== "Received", onClick: async (p) => {
             try {
               await api.patch(`/purchases/orders/${p.backendId || p.id}/`, { status: "Cancelled" });
               toast.success(`${p.id} cancelled`);
@@ -642,6 +682,9 @@ export function PurchaseBills() {
   const [error, setError] = useState<string | null>(null);
   const nav = useNavigate();
   const [review, setReview] = useState<Bill | null>(null);
+  const canCreateBills = useCan("Create", "Purchase");
+  const canEditBills = useCan("Edit", "Purchase");
+  const canApproveBills = useCan("Approve", "Purchase");
   const abortRef = useRef<AbortController | null>(null);
 
   const fetchBills = async (p = page, q = searchQuery, stage = stageFilter, size = pageSize) => {
@@ -718,14 +761,18 @@ export function PurchaseBills() {
         actions={
           <>
             <ExportButtons exportEndpoint="/purchases/bills/export/" filenamePrefix="purchase_bills" moduleName="Purchase" />
-            <Button size="sm" variant="outline" asChild>
-              <Link to="/purchase/$section" params={{ section: "ai-documents" }}>
-                <ScanLine className="size-4" /> Upload & extract
-              </Link>
-            </Button>
-            <Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-bill" } })}>
-              <Plus className="size-4" /> Enter bill
-            </Button>
+            {canCreateBills ? (
+              <>
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/purchase/$section" params={{ section: "ai-documents" }}>
+                    <ScanLine className="size-4" /> Upload & extract
+                  </Link>
+                </Button>
+                <Button size="sm" onClick={() => nav({ to: "/purchase/$section", params: { section: "new-bill" } })}>
+                  <Plus className="size-4" /> Enter bill
+                </Button>
+              </>
+            ) : null}
           </>
         }
       />
@@ -800,7 +847,7 @@ export function PurchaseBills() {
             {
               label: "Review & post",
               icon: <CheckCircle2 className="size-4" />,
-              show: (b) => b.stage !== "Posted",
+              show: (b) => b.stage !== "Posted" && (canEditBills || canApproveBills),
               onClick: setReview,
             },
             {
@@ -914,6 +961,8 @@ function BillReview({
     }
   }, [bill?.id]);
 
+  const canEditBill = useCan("Edit", "Purchase");
+  const canApproveBill = useCan("Approve", "Purchase");
   if (!bill) return null;
   const idx = stageIdx(bill.stage);
 
@@ -1059,7 +1108,7 @@ function BillReview({
               <Download className="size-4" /> PDF
             </Button>
             <Button variant="outline" onClick={onClose} disabled={updating}>Close</Button>
-            {bill.stage !== "Posted" ? (
+            {bill.stage !== "Posted" && (canEditBill || canApproveBill) ? (
               <Button onClick={advance} disabled={updating}>
                 {updating ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
                 {bill.stage === "Draft"
@@ -2539,6 +2588,7 @@ export function AiDocuments() {
 
 
 export function PurchaseReturns() {
+  const canApproveReturn = useCan("Approve", "Purchase");
   const [returnsList, setReturnsList] = useState<PurchaseReturn[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2698,7 +2748,7 @@ export function PurchaseReturns() {
             {
               label: "Approve & Issue Debit Note",
               icon: <CheckCircle2 className="size-4" />,
-              show: (r) => r.status === "Pending",
+              show: (r) => canApproveReturn && r.status === "Pending",
               onClick: async (r) => {
                 const target = r.backendId || r.id;
                 const tid = toast.loading(`Approving purchase return ${r.id}...`);

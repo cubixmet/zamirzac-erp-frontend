@@ -1052,6 +1052,7 @@ export function CustomerDetail({ id }: { id: string }) {
   const [custAttachments, setCustAttachments] = useState<Attachment[]>([]);
   const [uploadingAtt, setUploadingAtt] = useState(false);
   const [custActivities, setCustActivities] = useState<Activity[]>([]);
+  const [custReserves, setCustReserves] = useState<any[]>([]);
 
   const loadCustomerSubresources = (rawId: number, rawCode: string, custName: string) => {
     Promise.all([
@@ -1062,13 +1063,16 @@ export function CustomerDetail({ id }: { id: string }) {
       api.get<any>(`/sales/followups/?q=${encodeURIComponent(custName)}&page_size=100`).catch(() => null),
       api.get<any>(`/sales/attachments/?customer=${rawId}&page_size=100`).catch(() => null),
       api.get<any>(`/documents/?record=${encodeURIComponent(rawCode)}&page_size=100`).catch(() => null),
+      api.get<any>(`/catalog/reserve-stock/?customer=${rawId}&page_size=100`).catch(() => null),
     ])
-      .then(([invRes, payRes, qtRes, actRes, fuRes, attRes, docRes]) => {
+      .then(([invRes, payRes, qtRes, actRes, fuRes, attRes, docRes, resStock]) => {
         const liveInvs = Array.isArray(invRes) ? invRes : (invRes?.results ?? []);
         const livePays = Array.isArray(payRes) ? payRes : (payRes?.results ?? []);
         const liveQts = qtRes ? (Array.isArray(qtRes) ? qtRes : (qtRes?.results ?? [])) : [];
         const liveActs = actRes ? (Array.isArray(actRes) ? actRes : (actRes?.results ?? [])) : [];
         const liveFus = fuRes ? (Array.isArray(fuRes) ? fuRes : (fuRes?.results ?? [])) : [];
+        const liveRes = resStock ? (Array.isArray(resStock) ? resStock : (resStock?.results ?? [])) : [];
+        setCustReserves(liveRes);
         const liveAtts = attRes ? (Array.isArray(attRes) ? attRes : (attRes?.results ?? [])) : [];
         const liveDocs = docRes ? (Array.isArray(docRes) ? docRes : (docRes?.results ?? [])) : [];
         const docByName = new Map<string, any>();
@@ -1300,6 +1304,27 @@ export function CustomerDetail({ id }: { id: string }) {
           <Panel title="Customer information"><DetailGrid items={[["Customer ID", c.id], ["Type", c.type], ["Group", c.group], ["Account owner", c.owner], ["Since", c.since], ["Last transaction", c.lastTxn]]} /></Panel>
           <Panel title="Contact & address"><DetailGrid items={[["Contact person", c.contact], ["Phone", c.phone], ["Email", c.email], ["City", c.city], ["Address", c.address], ["District", c.district]]} /></Panel>
           <Panel title="GST details"><DetailGrid items={[["GSTIN", c.gstin ?? "Unregistered"], ["Registration", c.gstin ? "Regular" : "B2C"], ["State", c.gstin?.startsWith("33") ? "Tamil Nadu (33)" : "Kerala (32)"], ["Supply type", c.gstin?.startsWith("33") ? "Interstate (IGST)" : "Intra-state (CGST+SGST)"]]} /></Panel>
+          <Panel title="Stored Reserve Stock Boxes" className="xl:col-span-3" actions={<Link to="/inventory/$section" params={{ section: "reserve-stock" }} className="text-xs font-medium text-accent hover:underline">Manage all boxes</Link>}>
+            {custReserves.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No extra reserve boxes stored for this customer.</p>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {custReserves.map((rb: any) => (
+                  <div key={rb.id} className="rounded-md border border-border bg-muted/20 p-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-accent">{rb.code}</span>
+                      <StatusBadge status={rb.status} />
+                    </div>
+                    <p className="mt-1 font-medium">{rb.item_name}</p>
+                    <p className="text-xs text-muted-foreground">Box: <span className="font-medium text-foreground">{rb.storage_location}</span></p>
+                    <p className="mt-1.5 text-xs tabular">
+                      Remaining: <strong>{Number(rb.remaining_quantity)}</strong> / {Number(rb.initial_quantity)} {rb.uom_code || "Nos"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
         </TabsContent>
         <TabsContent value="transactions" className="mt-4">
           <Tabs defaultValue="sales">

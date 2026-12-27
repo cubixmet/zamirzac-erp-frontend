@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Loader2, Settings2, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Loader2, MapPin, PackageCheck, Plus, Printer, RotateCcw, Settings2, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -10,11 +10,14 @@ import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
 import { Field } from "@/components/sales/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
-import { inr } from "@/lib/format";
+import { useCan } from "@/lib/access";
+import { escapeHtml, inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
 import { adjustments, boms, itemName, stockStatus, transfers, warehouses, type Item, type Movement } from "@/data/ops";
 import { ops, useOps } from "@/data/ops-store";
@@ -2024,6 +2027,475 @@ export function ProductAnalytics() {
           />
         </>
       )}
+    </>
+  );
+}
+
+type ReserveRow = {
+  id: number;
+  code: string;
+  customer: number;
+  customerName: string;
+  item: number;
+  itemCode: string;
+  itemName: string;
+  uom: string;
+  branch: number;
+  branchName: string;
+  location: string;
+  initial: number;
+  issued: number;
+  remaining: number;
+  status: "Stored" | "Partially Issued" | "Exhausted";
+  notes: string;
+  soCode: string;
+  moCode: string;
+  movements: any[];
+};
+
+function printReserveBoxLabel(r: ReserveRow) {
+  if (typeof window === "undefined") return;
+  const win = window.open("", "_blank", "width=520,height=420");
+  if (!win) {
+    toast.error("Please allow popups to print box label.");
+    return;
+  }
+  win.document.write(`
+    <!doctype html><html><head><title>Box Label - ${escapeHtml(r.code)}</title>
+    <style>
+      body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}
+      .card{border:2px solid #0f172a;border-radius:8px;padding:18px;max-width:440px}
+      .top{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #cbd5e1;padding-bottom:10px;margin-bottom:12px}
+      .code{font-family:monospace;font-size:15px;font-weight:700}
+      .box{background:#13213f;color:#fff;padding:5px 10px;border-radius:4px;font-size:13px;font-weight:700}
+      .cust{font-size:18px;font-weight:700;margin:0 0 4px 0}
+      .item{font-size:13px;color:#475569;margin:0 0 14px 0}
+      .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;padding:10px;border-radius:6px;text-align:center}
+      .lbl{font-size:11px;color:#64748b;text-transform:uppercase}.val{font-size:16px;font-weight:700;margin-top:2px}
+      .notes{font-size:12px;color:#475569;margin-top:12px}
+    </style></head><body>
+      <div class="card">
+        <div class="top"><span class="code">${escapeHtml(r.code)}</span><span class="box">${escapeHtml(r.location)}</span></div>
+        <p class="cust">${escapeHtml(r.customerName)}</p>
+        <p class="item">${escapeHtml(r.itemCode)} · ${escapeHtml(r.itemName)} (${escapeHtml(r.branchName)})</p>
+        <div class="grid">
+          <div><div class="lbl">Stored</div><div class="val">${r.initial}</div></div>
+          <div><div class="lbl">Issued</div><div class="val">${r.issued}</div></div>
+          <div><div class="lbl">Remaining</div><div class="val">${r.remaining} ${escapeHtml(r.uom)}</div></div>
+        </div>
+        ${r.notes ? `<p class="notes"><b>Notes:</b> ${escapeHtml(r.notes)}</p>` : ""}
+      </div>
+      <script>window.onload=function(){window.print();}</script>
+    </body></html>
+  `);
+  win.document.close();
+}
+
+export function CustomerReserveStockSection() {
+  const canCreate = useCan("Create", "Inventory");
+  const canEdit = useCan("Edit", "Inventory");
+  const [rows, setRows] = useState<ReserveRow[]>([]);
+  const [customers, setCustomers] = useState<{ id: number; name: string }[]>([]);
+  const [itemsList, setItemsList] = useState<{ id: number; code: string; name: string }[]>([]);
+  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({ customer: "", item: "", branch: "", storage_location: "", initial_quantity: "100", notes: "" });
+  const [issueRow, setIssueRow] = useState<ReserveRow | null>(null);
+  const [issueForm, setIssueForm] = useState({ quantity: "1", handover_to: "", reference: "", notes: "" });
+  const [returnRow, setReturnRow] = useState<ReserveRow | null>(null);
+  const [returnForm, setReturnForm] = useState({ quantity: "1", notes: "" });
+  const [relocateRow, setRelocateRow] = useState<ReserveRow | null>(null);
+  const [relocateLoc, setRelocateLoc] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const loadData = () => {
+    Promise.allSettled([
+      api.get<any>("/catalog/reserve-stock/?page_size=200"),
+      api.get<any>("/parties/customers/?page_size=200"),
+      api.get<any>("/catalog/items/?page_size=200"),
+      api.get<any>("/branches/?active_only=true&page_size=100"),
+    ]).then(([resStock, custRes, itemRes, branchRes]) => {
+      if (resStock.status === "fulfilled") {
+        const list = Array.isArray(resStock.value) ? resStock.value : (resStock.value?.results ?? []);
+        setRows(
+          list.map((r: any) => ({
+            id: Number(r.id),
+            code: r.code || `RES-${r.id}`,
+            customer: Number(r.customer),
+            customerName: r.customer_name || "Customer",
+            item: Number(r.item),
+            itemCode: r.item_code || "",
+            itemName: r.item_name || "Item",
+            uom: r.uom_code || "Nos",
+            branch: Number(r.branch),
+            branchName: r.branch_name || "Store",
+            location: r.storage_location || "—",
+            initial: Number(r.initial_quantity) || 0,
+            issued: Number(r.issued_quantity) || 0,
+            remaining: Number(r.remaining_quantity) || 0,
+            status: r.status || "Stored",
+            notes: r.notes || "",
+            soCode: r.sales_order_code || "",
+            moCode: r.production_order_code || "",
+            movements: r.movements || [],
+          })),
+        );
+      }
+      if (custRes.status === "fulfilled") {
+        const list = Array.isArray(custRes.value) ? custRes.value : (custRes.value?.results ?? []);
+        const mapped = list.map((c: any) => ({ id: Number(c.id), name: c.name }));
+        setCustomers(mapped);
+        if (mapped[0] && !createForm.customer) setCreateForm((p) => ({ ...p, customer: String(mapped[0].id) }));
+      }
+      if (itemRes.status === "fulfilled") {
+        const list = Array.isArray(itemRes.value) ? itemRes.value : (itemRes.value?.results ?? []);
+        const mapped = list.map((i: any) => ({ id: Number(i.id), code: i.code, name: i.name }));
+        setItemsList(mapped);
+        if (mapped[0] && !createForm.item) setCreateForm((p) => ({ ...p, item: String(mapped[0].id) }));
+      }
+      if (branchRes.status === "fulfilled") {
+        const list = Array.isArray(branchRes.value) ? branchRes.value : (branchRes.value?.results ?? []);
+        const mapped = list.map((b: any) => ({ id: Number(b.id), name: b.name }));
+        setBranches(mapped);
+        if (mapped[0] && !createForm.branch) setCreateForm((p) => ({ ...p, branch: String(mapped[0].id) }));
+      }
+    });
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleCreate = async () => {
+    if (!createForm.customer || !createForm.item || !createForm.branch || !createForm.storage_location.trim()) {
+      toast.error("Please select customer, item, store branch, and enter Box / Rack location.");
+      return;
+    }
+    const qVal = Number(createForm.initial_quantity);
+    if (!qVal || qVal <= 0) {
+      toast.error("Quantity must be greater than zero.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post("/catalog/reserve-stock/", {
+        customer: Number(createForm.customer),
+        item: Number(createForm.item),
+        branch: Number(createForm.branch),
+        storage_location: createForm.storage_location.trim(),
+        initial_quantity: qVal.toFixed(4),
+        notes: createForm.notes.trim(),
+      });
+      toast.success(`Stored ${qVal} reserve units at ${createForm.storage_location.trim()}`);
+      setCreateOpen(false);
+      setCreateForm((p) => ({ ...p, storage_location: "", initial_quantity: "100", notes: "" }));
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to store customer reserve stock");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleIssue = async () => {
+    if (!issueRow) return;
+    const qVal = Number(issueForm.quantity);
+    if (!qVal || qVal <= 0) {
+      toast.error("Enter valid issue quantity.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/catalog/reserve-stock/${issueRow.id}/issue/`, {
+        quantity: qVal,
+        handover_to: issueForm.handover_to.trim(),
+        reference: issueForm.reference.trim(),
+        notes: issueForm.notes.trim(),
+      });
+      toast.success(`Issued ${qVal} ${issueRow.uom} from ${issueRow.location}`);
+      setIssueRow(null);
+      setIssueForm({ quantity: "1", handover_to: "", reference: "", notes: "" });
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.error?.message || err?.message || "Failed to issue reserve units");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReturn = async () => {
+    if (!returnRow) return;
+    const qVal = Number(returnForm.quantity);
+    if (!qVal || qVal <= 0) {
+      toast.error("Enter valid return quantity.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/catalog/reserve-stock/${returnRow.id}/return-units/`, {
+        quantity: qVal,
+        notes: returnForm.notes.trim(),
+      });
+      toast.success(`Returned ${qVal} ${returnRow.uom} back to ${returnRow.location}`);
+      setReturnRow(null);
+      setReturnForm({ quantity: "1", notes: "" });
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to return units");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRelocate = async () => {
+    if (!relocateRow || !relocateLoc.trim()) {
+      toast.error("Enter the new box or rack location.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/catalog/reserve-stock/${relocateRow.id}/update-location/`, {
+        storage_location: relocateLoc.trim(),
+      });
+      toast.success(`${relocateRow.code} moved to ${relocateLoc.trim()}`);
+      setRelocateRow(null);
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update box location");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <SectionHeader
+        title="Customer reserve stock & box locator"
+        description="Track extra / buffer stock printed for schools or clients, stored in labeled boxes, with issue & remaining balances."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportButtons exportEndpoint="/catalog/reserve-stock/export/" filenamePrefix="customer_reserve_stock" moduleName="Inventory" />
+            {canCreate ? (
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-4" /> Store extra stock
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <KpiCard label="Reserve boxes" value={String(rows.length)} hint={`${rows.filter((r) => r.remaining > 0).length} active`} />
+        <KpiCard label="Total stored initially" value={String(sum(rows, (r) => r.initial))} />
+        <KpiCard label="Issued later" value={String(sum(rows, (r) => r.issued))} />
+        <KpiCard label="Remaining in boxes" value={String(sum(rows, (r) => r.remaining))} tone="up" hint="Ready for handover" />
+      </div>
+
+      <DataTable<ReserveRow>
+        rows={rows}
+        getId={(r) => r.code}
+        entity="reserve box"
+        removeLabel={null}
+        search={(r) => `${r.code} ${r.customerName} ${r.itemName} ${r.itemCode} ${r.location}`}
+        searchPlaceholder="Search college/customer, item, or box / rack location"
+        filters={[
+          { label: "Customer", get: (r) => r.customerName },
+          { label: "Status", get: (r) => r.status },
+        ]}
+        extraActions={[
+          {
+            label: "Issue from box",
+            icon: <PackageCheck className="size-4 text-accent" />,
+            show: (r) => canEdit && r.remaining > 0,
+            onClick: (r) => {
+              setIssueForm({ quantity: "1", handover_to: "", reference: "", notes: "" });
+              setIssueRow(r);
+            },
+          },
+          {
+            label: "Return to box",
+            icon: <RotateCcw className="size-4" />,
+            show: (r) => canEdit && r.issued > 0,
+            onClick: (r) => {
+              setReturnForm({ quantity: "1", notes: "" });
+              setReturnRow(r);
+            },
+          },
+          {
+            label: "Relocate box",
+            icon: <MapPin className="size-4" />,
+            show: () => canEdit,
+            onClick: (r) => {
+              setRelocateLoc(r.location);
+              setRelocateRow(r);
+            },
+          },
+          {
+            label: "Print box label",
+            icon: <Printer className="size-4" />,
+            onClick: printReserveBoxLabel,
+          },
+        ]}
+        detail={(r) => (
+          <div className="space-y-4">
+            <DetailGrid
+              items={[
+                ["Code", r.code],
+                ["Customer", r.customerName],
+                ["Item", `${r.itemCode} · ${r.itemName}`],
+                ["Warehouse", r.branchName],
+                ["Box / Rack Location", r.location],
+                ["Initial Stored", `${r.initial} ${r.uom}`],
+                ["Issued Later", `${r.issued} ${r.uom}`],
+                ["Remaining Balance", `${r.remaining} ${r.uom}`],
+                ...(r.soCode ? [["Sales Order", r.soCode] as [string, string]] : []),
+                ...(r.moCode ? [["Production Order", r.moCode] as [string, string]] : []),
+                ...(r.notes ? [["Notes", r.notes] as [string, string]] : []),
+              ]}
+            />
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Box Movement History</p>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>When</TableHead>
+                    <TableHead>Action</TableHead>
+                    <TableHead className="text-right">Qty</TableHead>
+                    <TableHead className="text-right">Balance</TableHead>
+                    <TableHead>Collected by / Notes</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(r.movements || []).map((m: any) => (
+                    <TableRow key={m.id}>
+                      <TableCell className="text-xs text-muted-foreground">{m.created_at ? new Date(m.created_at).toLocaleDateString("en-IN") : "—"}</TableCell>
+                      <TableCell className="text-xs font-medium">{m.movement_type}</TableCell>
+                      <TableCell className="text-right tabular text-xs">{Number(m.quantity)}</TableCell>
+                      <TableCell className="text-right tabular text-xs font-semibold">{Number(m.balance_after)}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{[m.handover_to, m.reference, m.notes].filter(Boolean).join(" · ") || "—"}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
+        columns={[
+          { key: "code", header: "Reserve ID", sort: (r) => r.code, render: (r) => <span className="font-mono font-medium text-accent">{r.code}</span> },
+          { key: "cust", header: "Customer / College", sort: (r) => r.customerName, render: (r) => <span className="font-medium">{r.customerName}</span> },
+          { key: "item", header: "Item", render: (r) => <div><p>{short(r.itemName)}</p><p className="text-xs text-muted-foreground">{r.branchName}</p></div> },
+          { key: "loc", header: "Box / Rack Location", render: (r) => <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-medium text-xs"><MapPin className="size-3 text-accent" />{r.location}</span> },
+          { key: "init", header: "Stored", align: "right", render: (r) => qty(r.initial, r.uom) },
+          { key: "iss", header: "Issued", align: "right", render: (r) => qty(r.issued, r.uom) },
+          { key: "rem", header: "Remaining", align: "right", sort: (r) => r.remaining, render: (r) => <span className="font-semibold text-foreground">{qty(r.remaining, r.uom)}</span> },
+          { key: "st", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+        ]}
+      />
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Store extra customer stock in box</DialogTitle>
+            <DialogDescription>Record excess/buffer items kept aside for a specific customer so you know the exact box and remaining count.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <Field label="Customer / College *" required>
+              <Select value={createForm.customer} onValueChange={(v) => setCreateForm({ ...createForm, customer: v })}>
+                <SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger>
+                <SelectContent>{customers.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </Field>
+            <Field label="Product / Item *" required>
+              <Select value={createForm.item} onValueChange={(v) => setCreateForm({ ...createForm, item: v })}>
+                <SelectTrigger><SelectValue placeholder="Select item" /></SelectTrigger>
+                <SelectContent>{itemsList.map((i) => <SelectItem key={i.id} value={String(i.id)}>{i.code} · {i.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Store Warehouse *" required>
+                <Select value={createForm.branch} onValueChange={(v) => setCreateForm({ ...createForm, branch: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select warehouse" /></SelectTrigger>
+                  <SelectContent>{branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+              <Field label="Initial Stored Qty *" required>
+                <Input type="number" min={1} value={createForm.initial_quantity} onChange={(e) => setCreateForm({ ...createForm, initial_quantity: e.target.value })} />
+              </Field>
+            </div>
+            <Field label="Box / Rack Location *" required>
+              <Input placeholder="e.g. Rack A2 · Box #14 (College Spare Shelf)" value={createForm.storage_location} onChange={(e) => setCreateForm({ ...createForm, storage_location: e.target.value })} />
+            </Field>
+            <Field label="Notes">
+              <Textarea rows={2} placeholder="e.g. 100 extra blank laminated cards from 1100 print run" value={createForm.notes} onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })} />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button disabled={saving} onClick={handleCreate}>{saving ? "Saving..." : "Save to box"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!issueRow} onOpenChange={(o) => !o && setIssueRow(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Issue from {issueRow?.location}</DialogTitle>
+            <DialogDescription>{issueRow?.customerName} · Remaining: {issueRow?.remaining} {issueRow?.uom}</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <Field label={`Quantity to issue (max ${issueRow?.remaining}) *`} required>
+              <Input type="number" min={1} max={issueRow?.remaining} value={issueForm.quantity} onChange={(e) => setIssueForm({ ...issueForm, quantity: e.target.value })} />
+            </Field>
+            <Field label="Handed over / Collected by">
+              <Input placeholder="e.g. College Office Staff Raju (9846...)" value={issueForm.handover_to} onChange={(e) => setIssueForm({ ...issueForm, handover_to: e.target.value })} />
+            </Field>
+            <Field label="Reference / Note">
+              <Input placeholder="e.g. New admissions batch #2" value={issueForm.notes} onChange={(e) => setIssueForm({ ...issueForm, notes: e.target.value })} />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIssueRow(null)}>Cancel</Button>
+            <Button disabled={saving} onClick={handleIssue}>{saving ? "Issuing..." : "Confirm issue"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!returnRow} onOpenChange={(o) => !o && setReturnRow(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Return units back to {returnRow?.location}</DialogTitle>
+            <DialogDescription>{returnRow?.customerName} · Currently issued: {returnRow?.issued} {returnRow?.uom}</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <Field label="Quantity returned *" required>
+              <Input type="number" min={1} value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })} />
+            </Field>
+            <Field label="Notes">
+              <Input placeholder="Reason / condition" value={returnForm.notes} onChange={(e) => setReturnForm({ ...returnForm, notes: e.target.value })} />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReturnRow(null)}>Cancel</Button>
+            <Button disabled={saving} onClick={handleReturn}>{saving ? "Saving..." : "Return to box"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!relocateRow} onOpenChange={(o) => !o && setRelocateRow(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Relocate {relocateRow?.code}</DialogTitle>
+            <DialogDescription>Current location: {relocateRow?.location}</DialogDescription>
+          </DialogHeader>
+          <Field label="New Box / Rack Location *" required>
+            <Input value={relocateLoc} onChange={(e) => setRelocateLoc(e.target.value)} placeholder="e.g. Rack B1 · Box #03" />
+          </Field>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRelocateRow(null)}>Cancel</Button>
+            <Button disabled={saving} onClick={handleRelocate}>{saving ? "Updating..." : "Update location"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

@@ -18,7 +18,7 @@ import { Field } from "@/components/sales/shared";
 import { activityLog, appUsers, logins, permActions, permModules, type AppUser, type Matrix, type Role } from "@/data/admin";
 import { logAudit } from "@/data/audit";
 import { rolesStore, useRolesList } from "@/lib/access";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, authApi } from "@/lib/api";
 
 // Roles live in module state so Users and Roles pages share custom roles during the session.
 const useRoles = () => [useRolesList(), rolesStore.set] as const;
@@ -221,9 +221,23 @@ export function UsersPage() {
       <AlertDialog open={!!reset} onOpenChange={(o) => !o && setReset(null)}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>Reset password for {reset?.name}?</AlertDialogTitle><AlertDialogDescription>A password reset link will be dispatched to {reset?.email}. Their active sessions will be terminated.</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => {
-            logAudit({ action: "Security", module: "Users", record: reset?.id || "", description: `Password reset dispatched to ${reset?.email}` });
-            toast.success(`Reset link sent to ${reset?.email}`);
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={async () => {
+            if (!reset) return;
+            const target = reset;
+            try {
+              if (/^\d+$/.test(target.id)) {
+                const res = await api.post<{ message?: string }>(`/users/${target.id}/send-reset-link/`, {});
+                toast.success(res?.message || `Reset link sent to ${target.email}`);
+              } else {
+                await authApi.forgotPassword(target.email);
+                toast.success(`Reset link sent to ${target.email}`);
+              }
+              logAudit({ action: "Security", module: "Users", record: target.id, description: `Password reset dispatched to ${target.email}` });
+            } catch (err) {
+              toast.error(err instanceof ApiError ? err.message : "Failed to send password reset link");
+            } finally {
+              setReset(null);
+            }
           }}>Send reset link</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

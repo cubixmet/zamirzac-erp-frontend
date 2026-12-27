@@ -22,6 +22,7 @@ import { CalendarCheck, ClipboardCheck, ReceiptText, UsersRound } from "lucide-r
 import { appealsStore, useStoreValue } from "@/data/self-attendance";
 import { companyConfig as company } from "@/config/company";
 import { DashboardAttendanceWidget } from "@/components/dashboard/AttendanceWidget";
+import { OrderTrackerTrigger } from "@/components/erp/OrderTrackerDrawer";
 import { useCan } from "@/lib/access";
 
 export const Route = createFileRoute("/")({
@@ -189,6 +190,7 @@ function Dashboard() {
         description={`${company.name}, ${company.city} · Live operations · ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <OrderTrackerTrigger variant="dashboard" />
             {(canViewInventory || canViewFinance) && (liveData?.low_stock ?? []).length > 0 && (
               <Link
                 to="/inventory/$section"

@@ -503,6 +503,27 @@ export const authApi = {
     return api.post<{ success: boolean; message: string }>("/auth/change-password/", data);
   },
 
+  forgotPassword: async (email: string): Promise<{ success: boolean; message: string }> => {
+    return apiRequest<{ success: boolean; message: string }>("/auth/forgot-password/", {
+      method: "POST",
+      skipAuth: true,
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  resetPassword: async (data: {
+    uid: string;
+    token: string;
+    new_password: string;
+    confirm_password?: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    return apiRequest<{ success: boolean; message: string }>("/auth/reset-password/", {
+      method: "POST",
+      skipAuth: true,
+      body: JSON.stringify(data),
+    });
+  },
+
   enterNonGstMode: async (password: string): Promise<LoginResponse> => {
     const refresh = getRefreshToken();
     const data = await apiRequest<LoginResponse>("/auth/enter-non-gst/", {

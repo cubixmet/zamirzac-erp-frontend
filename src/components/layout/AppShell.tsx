@@ -26,12 +26,13 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { activeNavPath, navGroups } from "@/components/erp/nav-items";
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
+import { OrderTrackerTrigger } from "@/components/erp/OrderTrackerDrawer";
 import { notifIcon, notifStore, useNotifications } from "@/components/admin/center-sections";
 import { company } from "@/config/company";
 import { currentUser } from "@/lib/user";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
 import { MobileBottomNav, PwaBanners } from "@/components/layout/AppChrome";
-import { canAccessModule, useCurrentRole } from "@/lib/access";
+import { canAccessModule, useCan, useCurrentRole } from "@/lib/access";
 import { getStoredUser, getAccessToken, getRefreshToken, authApi, notificationsApi } from "@/lib/api";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { toast } from "sonner";
@@ -197,6 +198,13 @@ export function AppShell({
   const [hydrated, setHydrated] = useState(false);
   const role = useCurrentRole();
   const { nonGstMode } = useNonGstMode();
+  const quickActions = [
+    { show: useCan("Create", "Sales"), label: "Sales invoice", to: "/sales/$section" as const, params: { section: "new-invoice" } },
+    { show: useCan("Create", "Quotations"), label: "Quotation", to: "/quotations/$section" as const, params: { section: "create" } },
+    { show: useCan("Create", "Purchase"), label: "Purchase bill", to: "/purchase/$section" as const, params: { section: "new-bill" } },
+    { show: useCan("Create", "Manufacturing"), label: "Production order", to: "/manufacturing/$section" as const, params: { section: "new-order" } },
+    { show: useCan("Create", "Documents"), label: "Upload document", to: "/documents" as const },
+  ].filter((a) => a.show);
 
   const [displayName, setDisplayName] = useState(() => currentUser.name);
   const [displayEmail, setDisplayEmail] = useState(() => currentUser.email);
@@ -347,22 +355,30 @@ export function AppShell({
 
                 <GlobalSearch />
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" className="hidden sm:inline-flex">
-                      <Plus className="size-4" /> Quick action
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52">
-                    <DropdownMenuLabel>Create new</DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem asChild><Link to="/sales/$section" params={{ section: "new-invoice" }}>Sales invoice</Link></DropdownMenuItem>
-                    <DropdownMenuItem asChild><Link to="/quotations/$section" params={{ section: "create" }}>Quotation</Link></DropdownMenuItem>
-                    <DropdownMenuItem asChild><Link to="/purchase/$section" params={{ section: "bills" }}>Purchase bill</Link></DropdownMenuItem>
-                    <DropdownMenuItem asChild><Link to="/manufacturing/$section" params={{ section: "orders" }}>Production order</Link></DropdownMenuItem>
-                    <DropdownMenuItem asChild><Link to="/documents">Upload document</Link></DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                {hydrated ? <OrderTrackerTrigger variant="header" /> : null}
+
+                {hydrated && quickActions.length > 0 ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="sm" className="hidden sm:inline-flex">
+                        <Plus className="size-4" /> Quick action
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuLabel>Create new</DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {quickActions.map((qa) => (
+                        <DropdownMenuItem key={qa.label} asChild>
+                          {"params" in qa && qa.params ? (
+                            <Link to={qa.to} params={qa.params}>{qa.label}</Link>
+                          ) : (
+                            <Link to={qa.to as "/documents"}>{qa.label}</Link>
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
 
                 <NotificationBell />
 

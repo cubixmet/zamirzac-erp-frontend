@@ -33,6 +33,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { inr } from "@/lib/format";
 import { defaultTerms, type Attachment, type Line, type Quotation, type QuoteStatus } from "@/data/sales";
 import { api, resolveMediaUrl } from "@/lib/api";
+import { useCan } from "@/lib/access";
 import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { currentUser } from "@/lib/user";
 import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, printDocumentSheet, Timeline, uploadSalesFiles } from "./shared";
@@ -401,6 +402,7 @@ function useQuoteActions(onMutated?: () => void) {
 
 export function QuoteDashboard() {
   const { rows } = useQuoteActions();
+  const canCreate = useCan("Create", "Quotations");
   const statuses: QuoteStatus[] = ["Draft", "Sent", "Accepted", "Rejected", "Expired", "Converted"];
   const data = statuses.map((s) => ({
     s,
@@ -424,11 +426,13 @@ export function QuoteDashboard() {
         title="Quotation dashboard"
         description="Quotations are estimates only — they never change stock or accounts."
         actions={
-          <Button size="sm" asChild>
-            <Link to="/quotations/$section" params={{ section: "create" }}>
-              <Plus className="size-4" /> New quotation
-            </Link>
-          </Button>
+          canCreate ? (
+            <Button size="sm" asChild>
+              <Link to="/quotations/$section" params={{ section: "create" }}>
+                <Plus className="size-4" /> New quotation
+              </Link>
+            </Button>
+          ) : undefined
         }
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -486,6 +490,7 @@ export function QuoteDashboard() {
 
 export function QuoteList() {
   const a = useQuoteActions();
+  const canCreate = useCan("Create", "Quotations");
   return (
     <>
       <SectionHeader
@@ -494,11 +499,13 @@ export function QuoteList() {
         actions={
           <>
             <ExportButtons exportEndpoint="/sales/quotations/export/" filenamePrefix="quotations" moduleName="Quotations" />
-            <Button size="sm" asChild>
-              <Link to="/quotations/$section" params={{ section: "create" }}>
-                <Plus className="size-4" /> New quotation
-              </Link>
-            </Button>
+            {canCreate ? (
+              <Button size="sm" asChild>
+                <Link to="/quotations/$section" params={{ section: "create" }}>
+                  <Plus className="size-4" /> New quotation
+                </Link>
+              </Button>
+            ) : null}
           </>
         }
       />
