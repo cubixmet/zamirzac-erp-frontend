@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -91,6 +92,7 @@ interface CatalogItemOption {
   id: number;
   code: string;
   name: string;
+  aliases?: string;
   unit: string;
   price: number;
   tax: number;
@@ -636,6 +638,7 @@ export function QuoteTemplates() {
           id: x.id,
           code: x.code,
           name: x.name,
+          aliases: x.aliases || "",
           unit: x.uom_code || "Nos",
           price: Number(x.selling_price) || 0,
           tax: salesTaxRate(x.default_tax_rate),
@@ -861,7 +864,7 @@ export function QuoteTemplates() {
                     {(editingTpl.lines || []).map((l, idx) => (
                       <TableRow key={idx}>
                         <TableCell>
-                          <Select
+                          <SearchableSelect
                             value={String(l.item)}
                             onValueChange={(v) => {
                               const picked = items.find((it) => String(it.id) === v);
@@ -876,18 +879,16 @@ export function QuoteTemplates() {
                               };
                               setEditingTpl({ ...editingTpl, lines: next });
                             }}
-                          >
-                            <SelectTrigger className="h-8">
-                              <SelectValue placeholder="Choose item" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {items.map((it) => (
-                                <SelectItem key={it.id} value={String(it.id)}>
-                                  {it.name} ({it.code})
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                            placeholder="Choose item"
+                            searchPlaceholder="Search product name, alias, or code..."
+                            className="h-8"
+                            options={items.map((it) => ({
+                              value: String(it.id),
+                              label: it.name,
+                              description: [it.code, it.aliases].filter(Boolean).join(" · "),
+                              keywords: [it.code, it.aliases || ""].filter(Boolean),
+                            }))}
+                          />
                         </TableCell>
                         <TableCell>
                           <Input

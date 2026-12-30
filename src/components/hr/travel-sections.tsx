@@ -12,6 +12,7 @@ import { Field } from "@/components/sales/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { inr } from "@/lib/format";
@@ -1066,16 +1067,18 @@ export function StartTravel() {
               {logForOther && step === 0 && (
                 <div className="pt-2">
                   <label className="text-xs text-muted-foreground mb-1 block">Select Staff Member</label>
-                  <Select value={emp} onValueChange={setEmp}>
-                    <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {drivers.map((d) => (
-                        <SelectItem key={d.id} value={d.id}>
-                          {d.name} · {d.vehicle}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    value={emp}
+                    onValueChange={setEmp}
+                    placeholder="Select staff member"
+                    searchPlaceholder="Search staff member..."
+                    className="h-9 text-xs"
+                    options={drivers.map((d) => ({
+                      value: d.id,
+                      label: `${d.name} · ${d.vehicle}`,
+                      keywords: [d.name, d.id, d.vehicle || ""].filter(Boolean),
+                    }))}
+                  />
                 </div>
               )}
             </Field>

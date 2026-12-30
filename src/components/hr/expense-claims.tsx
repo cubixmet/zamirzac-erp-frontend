@@ -10,11 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, resolveMediaUrl } from "@/lib/api";
 import { useCan } from "@/lib/access";
 import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
+import { dataUrlToFile } from "@/lib/utils";
 import { Person, sum } from "./common";
 import { useLiveEmployees } from "./attendance-sections";
 
@@ -50,17 +52,6 @@ type LiveExpenseClaim = {
   journalEntryNumber?: string;
   paymentAccountName?: string;
 };
-
-function dataUrlToFile(dataUrl: string, filename: string): File {
-  const parts = dataUrl.split(",");
-  const mimeMatch = parts[0]?.match(/:(.*?);/);
-  const mime = mimeMatch?.[1] || "image/jpeg";
-  const bstr = atob(parts[1] || "");
-  let n = bstr.length;
-  const u8 = new Uint8Array(n);
-  while (n--) u8[n] = bstr.charCodeAt(n);
-  return new File([u8], filename, { type: mime });
-}
 
 function mapClaim(c: any): LiveExpenseClaim {
   return {
@@ -516,14 +507,17 @@ export function ExpenseClaims() {
           <form onSubmit={handleSubmitClaim} className="space-y-3">
             {employees.length > 1 ? (
               <Field label="Employee">
-                <Select value={empCode} onValueChange={setEmpCode}>
-                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {employees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>{e.name} ({e.id})</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  value={empCode}
+                  onValueChange={setEmpCode}
+                  placeholder="Select employee"
+                  searchPlaceholder="Search employee name or code..."
+                  options={employees.map((e) => ({
+                    value: e.id,
+                    label: `${e.name} (${e.id})`,
+                    keywords: [e.name, e.id].filter(Boolean),
+                  }))}
+                />
               </Field>
             ) : null}
             <div className="grid grid-cols-2 gap-3">
@@ -577,6 +571,10 @@ export function ExpenseClaims() {
               {showCamera ? (
                 <LiveCameraCapture
                   autoStart
+                  defaultFacingMode="environment"
+                  overlayMode="none"
+                  captureLabel="Capture Bill Photo"
+                  capturedLabel="Bill Captured"
                   onCapture={(b64) => {
                     const f = dataUrlToFile(b64, `bill_${Date.now()}.jpg`);
                     setReceiptFile(f);

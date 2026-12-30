@@ -12,7 +12,7 @@ export type Item = { code: string; name: string; aliases?: string | undefined; a
 export const items: Item[] = [];
 
 export const stockStatus = (i: Item): "Out of stock" | "Low" | "Overstock" | "Dead" | "Healthy" | "—" =>
-  i.type === "Service" ? "—" : i.stock <= 0 ? "Out of stock" : i.lastMovedDays > 60 ? "Dead" : i.stock < i.min ? "Low" : i.stock > i.max ? "Overstock" : "Healthy";
+  i.type === "Service" ? "—" : i.stock <= 0 ? "Out of stock" : i.lastMovedDays > 60 ? "Dead" : (i.min > 0 && i.stock <= i.min) ? "Low" : (i.max > 0 && i.stock > i.max) ? "Overstock" : "Healthy";
 export const unitCost = (i: Item) => i.purchase;
 
 export type BomLine = { code: string; qty: number; wastage: number; notes: string };

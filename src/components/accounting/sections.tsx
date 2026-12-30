@@ -9,7 +9,18 @@ import { ExportButtons, ReportToolbar, SectionHeader } from "@/components/erp/Mo
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr } from "@/lib/format";
@@ -20,6 +31,7 @@ import {
 import { companyConfig as company, gstinAnd } from "@/config/company";
 import { api } from "@/lib/api";
 import { downloadAuthedFile } from "@/lib/download";
+import { TakePhotoButton } from "@/components/hr/LiveCameraCapture";
 
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 const listOf = (res: any): any[] => (Array.isArray(res) ? res : (res?.results ?? []));
@@ -509,13 +521,13 @@ function JournalForm({ j, accountOptions = [] }: { j: Journal | null; accountOpt
         </div>
         {lines.map((l, i) => (
           <div key={i} className="grid grid-cols-[1fr_95px_95px] sm:grid-cols-[1fr_120px_120px] gap-2 items-center">
-            <select
+            <SearchableSelect
               value={l.account}
-              onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, account: e.target.value } : x)))}
-              className="h-9 w-full min-w-0 truncate rounded-md border border-input bg-background px-2 text-xs sm:text-sm"
-            >
-              {options.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
+              onValueChange={(val) => setLines(lines.map((x, k) => (k === i ? { ...x, account: val } : x)))}
+              placeholder="Select account"
+              searchPlaceholder="Search ledger account..."
+              options={Array.from(new Set(options)).map((n) => ({ value: n, label: n }))}
+            />
             <Input
               type="number"
               className="h-9 min-w-0 text-right text-xs sm:text-sm"
@@ -545,13 +557,24 @@ function JournalForm({ j, accountOptions = [] }: { j: Journal | null; accountOpt
         </div>
       </div>
       <FormGrid fields={[{ label: "Notes", value: j?.notes, wide: true }]} />
-      <button
-        type="button"
-        onClick={() => fileInputRef.current?.click()}
-        className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-border-strong py-3 text-sm text-muted-foreground hover:bg-muted"
-      >
-        <Paperclip className="size-4" /> Attach bills or supporting documents
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="flex flex-1 items-center justify-center gap-2 rounded-md border border-dashed border-border-strong py-3 text-sm text-muted-foreground hover:bg-muted"
+        >
+          <Paperclip className="size-4" /> Attach bills or supporting documents
+        </button>
+        <TakePhotoButton
+          size="default"
+          className="h-auto py-3"
+          filenamePrefix="journal_bill"
+          onCaptureFile={(file) => {
+            setAttachedFiles((prev) => [...prev, file]);
+            toast.success("Supporting bill photo attached");
+          }}
+        />
+      </div>
       {attachedFiles.length > 0 && (
         <div className="space-y-1.5 pt-1">
           <div className="text-xs font-semibold text-muted-foreground">Attached Files ({attachedFiles.length})</div>
@@ -3173,7 +3196,9 @@ export function FiscalYearsPeriods() {
     }
   };
 
-  const toggleFY = async (fy: any) => {
+  const [pendingCloseTarget, setPendingCloseTarget] = useState<{ kind: "fy" | "period"; record: any } | null>(null);
+
+  const executeToggleFY = async (fy: any) => {
     const action = fy.is_closed ? "reopen" : "close";
     try {
       await api.post(`/finance/fiscal-years/${fy.id}/${action}/`, {});
@@ -3184,7 +3209,15 @@ export function FiscalYearsPeriods() {
     }
   };
 
-  const togglePeriod = async (p: any) => {
+  const toggleFY = (fy: any) => {
+    if (!fy.is_closed) {
+      setPendingCloseTarget({ kind: "fy", record: fy });
+      return;
+    }
+    void executeToggleFY(fy);
+  };
+
+  const executeTogglePeriod = async (p: any) => {
     const action = p.is_locked ? "unlock" : "lock";
     try {
       await api.post(`/finance/periods/${p.id}/${action}/`, {});
@@ -3193,6 +3226,14 @@ export function FiscalYearsPeriods() {
     } catch (err: any) {
       toast.error(err?.message || `Failed to ${action} period.`);
     }
+  };
+
+  const togglePeriod = (p: any) => {
+    if (!p.is_locked) {
+      setPendingCloseTarget({ kind: "period", record: p });
+      return;
+    }
+    void executeTogglePeriod(p);
   };
 
   return (
@@ -3344,6 +3385,49 @@ export function FiscalYearsPeriods() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!pendingCloseTarget} onOpenChange={(o) => !o && setPendingCloseTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingCloseTarget?.kind === "fy"
+                ? `Close fiscal year ${pendingCloseTarget.record.code}?`
+                : `Lock accounting period ${pendingCloseTarget?.record.name}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">
+                {pendingCloseTarget?.kind === "fy"
+                  ? `Closing ${pendingCloseTarget.record.code} (${pendingCloseTarget.record.start_date} to ${pendingCloseTarget.record.end_date}) blocks all new GST Sales Invoices, Purchase Bills, Receipts, Expense Claims, and Journal Entries inside these dates.`
+                  : `Locking ${pendingCloseTarget?.record.name} (${pendingCloseTarget?.record.start_date} to ${pendingCloseTarget?.record.end_date}) blocks all GL postings for dates inside this period.`}
+              </span>
+              {pendingCloseTarget?.record?.start_date <= new Date().toISOString().slice(0, 10) &&
+              new Date().toISOString().slice(0, 10) <= pendingCloseTarget?.record?.end_date ? (
+                <span className="block font-semibold text-destructive">
+                  Warning: Today&apos;s date falls inside this range! Daily billing will fail until reopened.
+                </span>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async () => {
+                const target = pendingCloseTarget;
+                setPendingCloseTarget(null);
+                if (!target) return;
+                if (target.kind === "fy") {
+                  await executeToggleFY(target.record);
+                } else {
+                  await executeTogglePeriod(target.record);
+                }
+              }}
+            >
+              {pendingCloseTarget?.kind === "fy" ? "Confirm Close Year" : "Confirm Lock Period"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

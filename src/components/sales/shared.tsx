@@ -1,8 +1,8 @@
 import { salesTaxRate } from "@/lib/tax-rate";
-import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
+import { isValidElement, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Download, Eye, EyeOff, FileArchive, FileImage, FileSpreadsheet, FileText, Lock, Paperclip, Plus, Printer, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { api, API_BASE_URL, getAccessToken, isNonGstMode, settingsApi } from "@/lib/api";
+import { api, API_BASE_URL, getAccessToken, isNonGstMode, resolveMediaUrl, settingsApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, Panel } from "@/components/erp/primitives";
 import { QuickCreateCustomerDialog, QuickCreateProductDialog, QuickCreateTransporterDialog } from "@/components/erp/QuickCreateModals";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -21,6 +22,8 @@ import { defaultTerms, lineAmount, lineTax, totals, customers, products, type At
 
 import { companyConfig as company, gstinAnd } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
+import { TakePhotoButton } from "@/components/hr/LiveCameraCapture";
+import { FiscalLockBanner, FiscalRecoveryDialog, parseFiscalLockError, useFiscalLockCheck } from "@/components/erp/FiscalLockGuard";
 
 export const inr2 = (n: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 
@@ -89,6 +92,98 @@ export async function uploadSalesFiles(
 
 const typeIcon = { PDF: FileText, Image: FileImage, Excel: FileSpreadsheet, Word: FileText, ZIP: FileArchive } as const;
 
+export function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)$/i.test(file.name);
+}
+
+/** Snapshot selected files before clearing the input element so React lazy state updaters keep them. */
+export function pickFilesFromChangeEvent(e: ChangeEvent<HTMLInputElement>): File[] {
+  const picked = e.target.files ? Array.from(e.target.files) : [];
+  e.target.value = "";
+  return picked;
+}
+
+export interface QueuedFilePreview {
+  file: File;
+  idx: number;
+  isImage: boolean;
+  url: string;
+  sizeLabel: string;
+}
+
+export function useQueuedFilePreviews(files: File[]): QueuedFilePreview[] {
+  const previews = useMemo(
+    () =>
+      files.map((file, idx) => {
+        const isImage = isImageFile(file);
+        return {
+          file,
+          idx,
+          isImage,
+          url: isImage ? URL.createObjectURL(file) : "",
+          sizeLabel: file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`,
+        };
+      }),
+    [files],
+  );
+
+  useEffect(() => {
+    return () => {
+      previews.forEach((p) => {
+        if (p.url) URL.revokeObjectURL(p.url);
+      });
+    };
+  }, [previews]);
+
+  return previews;
+}
+
+export function QueuedFileThumbnails({
+  previews,
+  onRemove,
+  pendingLabel = "Will upload on save",
+}: {
+  previews: QueuedFilePreview[];
+  onRemove: (idx: number) => void;
+  pendingLabel?: string;
+}) {
+  if (!previews.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2.5">
+      {previews.map((p) => (
+        <div key={`${p.file.name}-${p.file.size}-${p.idx}`} className="flex items-center gap-2.5 rounded-md border border-border bg-muted/40 p-2 text-xs">
+          {p.isImage && p.url ? (
+            <a
+              href={p.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 overflow-hidden rounded border border-border bg-background"
+              title={`View ${p.file.name}`}
+            >
+              <img src={p.url} alt={p.file.name} className="size-12 object-cover" />
+            </a>
+          ) : (
+            <div className="flex size-12 shrink-0 items-center justify-center rounded border border-border bg-background">
+              <FileText className="size-5 text-primary" />
+            </div>
+          )}
+          <div className="min-w-0 max-w-44">
+            <p className="truncate font-medium">{p.file.name}</p>
+            <p className="text-[11px] text-muted-foreground">{p.sizeLabel} · {pendingLabel}</p>
+            <button
+              type="button"
+              className="mt-0.5 text-destructive hover:underline"
+              onClick={() => onRemove(p.idx)}
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AttachmentPanel({
   items: initial,
   title = "Attachments",
@@ -151,7 +246,23 @@ export function AttachmentPanel({
 
   return (
     <Panel title={title} description={`${items.length} file(s)`} bodyClassName="p-0"
-      actions={<><input ref={ref} type="file" multiple hidden onChange={(e) => onFiles(e.target.files)} /><Button size="sm" variant="outline" disabled={uploading} onClick={() => ref.current?.click()}><Upload className="size-4 mr-1.5" /> {uploading ? "Uploading..." : "Attach files"}</Button></>}>
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={ref} type="file" multiple hidden onChange={(e) => onFiles(e.target.files)} />
+          <Button size="sm" variant="outline" disabled={uploading} onClick={() => ref.current?.click()}>
+            <Upload className="size-4 mr-1.5" /> {uploading ? "Uploading..." : "Attach files"}
+          </Button>
+          <TakePhotoButton
+            disabled={uploading}
+            filenamePrefix="attachment"
+            onCaptureFile={(file) => {
+              const dt = new DataTransfer();
+              dt.items.add(file);
+              return onFiles(dt.files);
+            }}
+          />
+        </div>
+      }>
       {items.length === 0 ? <div className="p-5"><EmptyState title="No attachments yet" description="Attach order letters, ID-card data, approvals or compliance proofs." /></div> : (
         <Table>
           <TableHeader><TableRow><TableHead>File name</TableHead><TableHead>Type</TableHead>{compact ? null : <TableHead className="hidden md:table-cell">Category</TableHead>}<TableHead className="hidden sm:table-cell">Uploaded</TableHead><TableHead className="hidden lg:table-cell">By</TableHead><TableHead className="w-28 text-right">Actions</TableHead></TableRow></TableHeader>
@@ -259,7 +370,59 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   const [prodModalOpen, setProdModalOpen] = useState(false);
   const [transModalOpen, setTransModalOpen] = useState(false);
   const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [existingAttachments, setExistingAttachments] = useState<Attachment[]>([]);
+  const [deletingAttId, setDeletingAttId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const queuedPreviews = useQueuedFilePreviews(queuedFiles);
+
+  useEffect(() => {
+    if (mode !== "quotation" || !initial?.quoteId || initial?.convertFromQuote) {
+      setExistingAttachments([]);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      api.get<any>(`/sales/attachments/?quotation=${initial.quoteId}&page_size=100`).catch(() => []),
+      initial.quoteCode
+        ? api.get<any>(`/documents/?record=${encodeURIComponent(initial.quoteCode)}&page_size=100`).catch(() => [])
+        : Promise.resolve([]),
+    ])
+      .then(([attRes, docRes]) => {
+        if (!active) return;
+        const attList = Array.isArray(attRes) ? attRes : (attRes?.results ?? []);
+        const docList = Array.isArray(docRes) ? docRes : (docRes?.results ?? []);
+        const docUrlByName = new Map<string, string>();
+        for (const d of docList) {
+          if (d?.name && d?.file) {
+            const url = resolveMediaUrl(d.file);
+            if (url) docUrlByName.set(String(d.name), url);
+          }
+        }
+        setExistingAttachments(
+          attList.map((x: any): Attachment => {
+            const resolvedUrl = docUrlByName.get(String(x.name));
+            return {
+              id: String(x.id),
+              name: x.name,
+              type: (x.file_type || "PDF") as Attachment["type"],
+              size: x.file_size || "—",
+              uploaded: x.created_at ? new Date(x.created_at).toLocaleDateString() : "—",
+              by: x.uploaded_by || currentUser.name,
+              record: x.record_ref || initial.quoteCode || "—",
+              category: x.category || "Quotation",
+              customer: x.customer_name || "—",
+              ...(resolvedUrl ? { fileUrl: resolvedUrl } : {}),
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        if (active) setExistingAttachments([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, initial?.quoteId, initial?.quoteCode, initial?.convertFromQuote]);
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const defaultDue = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -284,6 +447,152 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   const [paymentMode, setPaymentMode] = useState("Cash");
   const [extraField5, setExtraField5] = useState("");
   const [showPreviousBalance, setShowPreviousBalance] = useState(true);
+
+  const draftKey = !initial?.quoteId && !initial?.convertFromQuote ? `erp_draft_${mode}` : null;
+  const draftHydratedRef = useRef(false);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string; pendingSendAfterSave: boolean }>({
+    open: false,
+    message: "",
+    pendingSendAfterSave: false,
+  });
+  const fiscalGuard = useFiscalLockCheck(docDate, mode === "invoice" && !isNonGstMode());
+
+  useEffect(() => {
+    if (!draftKey || typeof window === "undefined") {
+      draftHydratedRef.current = true;
+      return;
+    }
+    try {
+      const raw = window.sessionStorage.getItem(draftKey);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d && typeof d === "object") {
+          if (d.customerId) setCustomerId(String(d.customerId));
+          if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines);
+          if (d.docDate) setDocDate(String(d.docDate));
+          if (d.docDue) setDocDue(String(d.docDue));
+          if (typeof d.poRef === "string") setPoRef(d.poRef);
+          if (typeof d.notesVal === "string") setNotesVal(d.notesVal);
+          if (typeof d.termsVal === "string") setTermsVal(d.termsVal);
+          if (typeof d.received === "number") setReceived(d.received);
+          if (typeof d.orderSource === "string") setOrderSource(d.orderSource);
+          if (typeof d.deliveryMode === "string") setDeliveryMode(d.deliveryMode);
+          if (typeof d.transporterId === "string") setTransporterId(d.transporterId);
+          if (typeof d.transportName === "string") setTransportName(d.transportName);
+          if (typeof d.deliveryPerson === "string") setDeliveryPerson(d.deliveryPerson);
+          if (typeof d.deliveryPersonPhone === "string") setDeliveryPersonPhone(d.deliveryPersonPhone);
+          if (typeof d.vehicleNumber === "string") setVehicleNumber(d.vehicleNumber);
+          if (typeof d.deliveryDate === "string") setDeliveryDate(d.deliveryDate);
+          if (typeof d.deliveryLocation === "string") setDeliveryLocation(d.deliveryLocation);
+          if (typeof d.trackingRef === "string") setTrackingRef(d.trackingRef);
+          if (typeof d.shipToAddress === "string") setShipToAddress(d.shipToAddress);
+          if (typeof d.paymentMode === "string") setPaymentMode(d.paymentMode);
+          if (typeof d.extraField5 === "string") setExtraField5(d.extraField5);
+          if (typeof d.showPreviousBalance === "boolean") setShowPreviousBalance(d.showPreviousBalance);
+          setRestoredDraft(true);
+        }
+      }
+    } catch {
+      // Ignore corrupted draft payload
+    } finally {
+      draftHydratedRef.current = true;
+    }
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey || !draftHydratedRef.current || loading || typeof window === "undefined") return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.sessionStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            customerId,
+            lines,
+            docDate,
+            docDue,
+            poRef,
+            notesVal,
+            termsVal,
+            received,
+            orderSource,
+            deliveryMode,
+            transporterId,
+            transportName,
+            deliveryPerson,
+            deliveryPersonPhone,
+            vehicleNumber,
+            deliveryDate,
+            deliveryLocation,
+            trackingRef,
+            shipToAddress,
+            paymentMode,
+            extraField5,
+            showPreviousBalance,
+          }),
+        );
+      } catch {
+        // Ignore quota/storage issues
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    draftKey,
+    loading,
+    customerId,
+    lines,
+    docDate,
+    docDue,
+    poRef,
+    notesVal,
+    termsVal,
+    received,
+    orderSource,
+    deliveryMode,
+    transporterId,
+    transportName,
+    deliveryPerson,
+    deliveryPersonPhone,
+    vehicleNumber,
+    deliveryDate,
+    deliveryLocation,
+    trackingRef,
+    shipToAddress,
+    paymentMode,
+    extraField5,
+    showPreviousBalance,
+  ]);
+
+  const discardSavedDraft = () => {
+    if (draftKey && typeof window !== "undefined") {
+      window.sessionStorage.removeItem(draftKey);
+    }
+    setRestoredDraft(false);
+    setDocDate(todayStr);
+    setDocDue(defaultDue);
+    setPoRef("");
+    setNotesVal("");
+    setReceived(0);
+    setOrderSource("");
+    setDeliveryMode("By Hand");
+    setTransporterId("");
+    setTransportName("");
+    setDeliveryPerson("");
+    setDeliveryPersonPhone("");
+    setVehicleNumber("");
+    setDeliveryDate("");
+    setDeliveryLocation("");
+    setTrackingRef("");
+    setShipToAddress("");
+    setPaymentMode("Cash");
+    setExtraField5("");
+    if (customerList[0]?.id) setCustomerId(customerList[0].id);
+    if (productList[0]) {
+      const p = productList[0];
+      setLines([{ code: p.code, name: p.name, description: "", qty: 1, unit: p.unit, rate: p.price, defaultRate: p.price, discount: 0, tax: p.tax }]);
+    }
+    toast.info("Cleared restored draft");
+  };
 
   useEffect(() => {
     if (initial?.customerId) setCustomerId(initial.customerId);
@@ -332,6 +641,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           id: item.id,
           code: item.code,
           name: item.name,
+          aliases: item.aliases || "",
           unit: item.uom_code || "Nos",
           price: Number(item.selling_price) || 0,
           tax: salesTaxRate(item.default_tax_rate),
@@ -430,6 +740,33 @@ export function DocumentEditor({ mode, initial, onSaved }: {
   }, [customerId, mode]);
 
   const c = customerList.find((x) => String(x.id) === String(customerId)) ?? customerList[0] ?? customers[0];
+  const previewAttachments: Attachment[] = useMemo(() => {
+    const queued: Attachment[] = queuedPreviews.map((p) => {
+      const ext = p.file.name.split(".").pop()?.toLowerCase() ?? "";
+      const type: Attachment["type"] = p.isImage
+        ? "Image"
+        : ext === "pdf"
+        ? "PDF"
+        : ["xls", "xlsx", "csv"].includes(ext)
+        ? "Excel"
+        : ext === "zip"
+        ? "ZIP"
+        : "Word";
+      return {
+        id: `queued-${p.idx}-${p.file.name}`,
+        name: p.file.name,
+        type,
+        size: p.sizeLabel,
+        uploaded: "Pending save",
+        by: currentUser.name,
+        record: initial?.quoteCode || "Draft",
+        category: mode === "invoice" ? "Invoice" : "Quotation",
+        customer: c?.name || "—",
+        ...(p.url ? { fileUrl: p.url } : {}),
+      };
+    });
+    return [...existingAttachments, ...queued];
+  }, [existingAttachments, queuedPreviews, initial?.quoteCode, mode, c?.name]);
   const activeProducts = productList.length > 0 ? productList : products;
   const t = totals(lines, received);
   const upd = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
@@ -575,6 +912,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
               : `${nonGst ? "Non-GST invoice" : "Invoice"} ${created.code || (nonGst ? "NG" : "INV")} saved to database!`,
           );
         }
+        if (draftKey && typeof window !== "undefined") window.sessionStorage.removeItem(draftKey);
         onSaved?.();
       } else {
         const payload = {
@@ -613,9 +951,16 @@ export function DocumentEditor({ mode, initial, onSaved }: {
               : `Quotation ${saved.code || "QT"} ${initial?.quoteId ? "updated" : "saved to database"}!`,
           );
         }
+        if (draftKey && typeof window !== "undefined") window.sessionStorage.removeItem(draftKey);
         onSaved?.();
       }
     } catch (err: any) {
+      const fiscal = mode === "invoice" && !isDraft ? parseFiscalLockError(err) : { isFiscalError: false, message: "" };
+      if (fiscal.isFiscalError) {
+        setFiscalRecovery({ open: true, message: fiscal.message, pendingSendAfterSave: sendAfterSave });
+        toast.error(fiscal.message);
+        return;
+      }
       const errorMsg =
         err?.fieldErrors
           ? Object.entries(err.fieldErrors)
@@ -630,6 +975,24 @@ export function DocumentEditor({ mode, initial, onSaved }: {
 
   return (
     <div className="space-y-5">
+      {mode === "invoice" ? (
+        <FiscalLockBanner
+          targetDate={docDate}
+          closedFy={fiscalGuard.closedFy}
+          lockedPeriod={fiscalGuard.lockedPeriod}
+          canManageAccounting={fiscalGuard.canManageAccounting}
+          reopening={fiscalGuard.reopening}
+          onReopen={fiscalGuard.reopenAndUnlock}
+        />
+      ) : null}
+      {restoredDraft ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">Unsaved {label} entries were automatically restored from your current session.</span>
+          <button type="button" onClick={discardSavedDraft} className="font-medium text-destructive hover:underline">
+            Discard &amp; start fresh
+          </button>
+        </div>
+      ) : null}
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel title="Customer" className="xl:col-span-2">
           <div className="grid gap-4 md:grid-cols-2">
@@ -646,10 +1009,18 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                   </button>
                 </div>
                 {customerList.length > 0 ? (
-                  <Select value={String(customerId)} onValueChange={setCustomerId}>
-                    <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                    <SelectContent>{customerList.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name} ({x.code || x.id})</SelectItem>)}</SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    value={String(customerId)}
+                    onValueChange={setCustomerId}
+                    placeholder="Select customer"
+                    searchPlaceholder="Search customer name, code, phone, GSTIN..."
+                    options={customerList.map((x) => ({
+                      value: String(x.id),
+                      label: `${x.name} (${x.code || x.id})`,
+                      description: [x.phone !== "—" ? x.phone : "", x.gstin || "", x.city].filter(Boolean).join(" · "),
+                      keywords: [x.code || "", x.phone || "", x.gstin || "", x.city || "", x.contact || ""].filter(Boolean),
+                    }))}
+                  />
                 ) : (
                   <div className="rounded-md border border-input bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{loading ? "Loading customer list..." : "No customers available in CRM. Click '+ Add customer' above."}</div>
                 )}
@@ -727,9 +1098,18 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                 return (
                   <TableRow key={i} className="align-top">
                     <TableCell>
-                      <select value={l.code} onChange={(e) => setProduct(i, e.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
-                        {activeProducts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
-                      </select>
+                      <SearchableSelect
+                        value={l.code}
+                        onValueChange={(val) => setProduct(i, val)}
+                        placeholder="Select product"
+                        searchPlaceholder="Search product name, alias, SKU, HSN..."
+                        options={activeProducts.map((p: any) => ({
+                          value: p.code,
+                          label: p.name,
+                          description: [p.code, p.aliases].filter(Boolean).join(" · "),
+                          keywords: [p.code, p.aliases || "", p.hsn || ""].filter(Boolean),
+                        }))}
+                      />
                       {mode === "invoice" && (() => {
                         const matchingBoxes = reserveBoxes.filter((b) => b.item_code === l.code || String(b.item) === String((activeProducts.find((p) => p.code === l.code) as any)?.id));
                         if (!matchingBoxes.length) return null;
@@ -822,7 +1202,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                       <Plus className="size-3" /> Add new
                     </button>
                   </div>
-                  <Select
+                  <SearchableSelect
                     value={transporterId || "none"}
                     onValueChange={(v) => {
                       const val = v === "none" ? "" : v;
@@ -830,13 +1210,17 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                       const tr = transporterList.find((x) => String(x.id) === val);
                       if (tr) setTransportName(tr.name || "");
                     }}
-                  >
-                    <SelectTrigger className="h-9"><SelectValue placeholder="Select or type below" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None / Manual entry</SelectItem>
-                      {transporterList.map((tr) => <SelectItem key={tr.id} value={String(tr.id)}>{tr.name} ({tr.code})</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                    placeholder="Select or type below"
+                    searchPlaceholder="Search transporter name or code..."
+                    options={[
+                      { value: "none", label: "None / Manual entry" },
+                      ...transporterList.map((tr) => ({
+                        value: String(tr.id),
+                        label: `${tr.name} (${tr.code})`,
+                        keywords: [tr.code || "", tr.phone || ""].filter(Boolean),
+                      })),
+                    ]}
+                  />
                 </div>
                 <Field label="Transport / Courier name">
                   <Input className="h-9" value={transportName} onChange={(e) => setTransportName(e.target.value)} placeholder="Carrier or service name" />
@@ -882,42 +1266,86 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             title="Images & attachments"
             description="Attach sample photos, artwork, PO copy, or drawings directly when saving"
             actions={
-              <>
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
                   multiple
                   hidden
                   onChange={(e) => {
-                    if (e.target.files?.length) {
-                      setQueuedFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
+                    const picked = pickFilesFromChangeEvent(e);
+                    if (picked.length) {
+                      setQueuedFiles((prev) => [...prev, ...picked]);
                     }
-                    if (fileInputRef.current) fileInputRef.current.value = "";
                   }}
                 />
                 <Button type="button" size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
                   <Upload className="size-4 mr-1.5" /> Add image / file
                 </Button>
-              </>
+                <TakePhotoButton
+                  filenamePrefix={mode === "invoice" ? "invoice_photo" : "quote_photo"}
+                  onCaptureFile={(file) => {
+                    setQueuedFiles((prev) => [...prev, file]);
+                    toast.success("Photo captured and queued");
+                  }}
+                />
+              </div>
             }
           >
-            {queuedFiles.length === 0 ? (
+            {existingAttachments.length === 0 && queuedPreviews.length === 0 ? (
               <p className="text-xs text-muted-foreground">No files queued yet. Click &ldquo;Add image / file&rdquo; to upload along with this {label}.</p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                {queuedFiles.map((f, idx) => (
-                  <div key={`${f.name}-${idx}`} className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-                    <FileImage className="size-3.5 text-primary" />
-                    <span className="max-w-48 truncate font-medium">{f.name}</span>
-                    <button
-                      type="button"
-                      className="text-destructive hover:underline"
-                      onClick={() => setQueuedFiles((prev) => prev.filter((_, k) => k !== idx))}
-                    >
-                      Remove
-                    </button>
+              <div className="space-y-3">
+                {existingAttachments.length > 0 ? (
+                  <div className="flex flex-wrap gap-2.5">
+                    {existingAttachments.map((a) => (
+                      <div key={a.id} className="flex items-center gap-2.5 rounded-md border border-border bg-card p-2 text-xs">
+                        {a.type === "Image" && a.fileUrl ? (
+                          <a
+                            href={a.fileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="shrink-0 overflow-hidden rounded border border-border bg-muted/30"
+                            title={`View ${a.name}`}
+                          >
+                            <img src={a.fileUrl} alt={a.name} className="size-12 object-cover" />
+                          </a>
+                        ) : (
+                          <div className="flex size-12 shrink-0 items-center justify-center rounded border border-border bg-muted/30">
+                            <FileImage className="size-5 text-primary" />
+                          </div>
+                        )}
+                        <div className="min-w-0 max-w-44">
+                          <p className="truncate font-medium">{a.name}</p>
+                          <p className="text-[11px] text-muted-foreground">{a.size} · Saved</p>
+                          <button
+                            type="button"
+                            disabled={deletingAttId === a.id}
+                            className="mt-0.5 text-destructive hover:underline disabled:opacity-50"
+                            onClick={async () => {
+                              setDeletingAttId(a.id);
+                              try {
+                                await api.delete(`/sales/attachments/${a.id}/`);
+                                setExistingAttachments((prev) => prev.filter((x) => x.id !== a.id));
+                                toast.success("Attachment removed");
+                              } catch (err: any) {
+                                toast.error(err?.message || "Failed to delete attachment");
+                              } finally {
+                                setDeletingAttId(null);
+                              }
+                            }}
+                          >
+                            {deletingAttId === a.id ? "Removing..." : "Remove"}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : null}
+                <QueuedFileThumbnails
+                  previews={queuedPreviews}
+                  onRemove={(idx) => setQueuedFiles((prev) => prev.filter((_, k) => k !== idx))}
+                />
               </div>
             )}
           </Panel>
@@ -1002,6 +1430,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
                   },
                   bizSettings,
                   printSettings,
+                  attachments: previewAttachments,
                   extraMeta: [
                     [mode === "invoice" ? "Due Date" : "Valid Till", docDue],
                     ["PO Ref", poRef || "—"],
@@ -1061,6 +1490,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
               extraField5,
             }}
             bizSettings={bizSettings}
+            attachments={previewAttachments}
             extraMeta={[
               [mode === "invoice" ? "Due Date" : "Valid Till", docDue],
               ["PO Ref", poRef || "—"],
@@ -1102,6 +1532,7 @@ export function DocumentEditor({ mode, initial, onSaved }: {
             id: item.id,
             code: item.code,
             name: item.name,
+            aliases: item.aliases || "",
             unit: item.uom_code || "Nos",
             price: Number(item.selling_price) || 0,
             tax: salesTaxRate(item.default_tax_rate),
@@ -1136,6 +1567,26 @@ export function DocumentEditor({ mode, initial, onSaved }: {
           }
         }}
       />
+
+      {mode === "invoice" ? (
+        <FiscalRecoveryDialog
+          open={fiscalRecovery.open}
+          onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+          errorMessage={fiscalRecovery.message}
+          canManageAccounting={fiscalGuard.canManageAccounting}
+          reopening={fiscalGuard.reopening || saving}
+          onReopenAndRetry={async () => {
+            const ok = await fiscalGuard.reopenAndUnlock();
+            if (ok) {
+              setFiscalRecovery((p) => ({ ...p, open: false }));
+              await save(false, fiscalRecovery.pendingSendAfterSave);
+            }
+          }}
+          onSaveDraft={async () => {
+            await save(true, false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

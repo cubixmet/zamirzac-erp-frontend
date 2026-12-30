@@ -1,22 +1,23 @@
 import { parseTaxRate } from "@/lib/tax-rate";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Loader2, MapPin, PackageCheck, Plus, Printer, RotateCcw, Settings2, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Loader2, MapPin, Package, PackageCheck, Plus, Printer, RotateCcw, Settings2, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
 import { KpiCard, Panel, StatusBadge, EmptyState } from "@/components/erp/primitives";
-import { DataTable, DetailGrid, FormGrid, type Column } from "@/components/erp/DataTable";
+import { DataTable, DetailGrid, type Column } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
 import { Field } from "@/components/sales/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api } from "@/lib/api";
+import { api, resolveMediaUrl } from "@/lib/api";
 import { useCan } from "@/lib/access";
 import { escapeHtml, inr } from "@/lib/format";
 import { currentUser } from "@/lib/user";
@@ -163,55 +164,40 @@ function MoveRow({ m }: { m: Movement }) {
 function ProductTable({ preset, title, description }: { preset?: Item["type"]; title: string; description: string }) {
   const { items: mockItems } = useOps();
   const [apiItems, setApiItems] = useState<(Item & { image?: string | null })[]>([]);
-  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
-  const [uoms, setUoms] = useState<{ id: number; code: string; name: string }[]>([]);
-  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
-  const [quickOpen, setQuickOpen] = useState(false);
+  const [productDialogOpen, setProductDialogOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<(Item & { image?: string | null }) | null>(null);
 
   const fetchItems = () => {
-    Promise.all([
-      api.get<any>("/catalog/items/?page_size=200"),
-      api.get<any>("/catalog/categories/?page_size=200"),
-      api.get<any>("/catalog/uoms/?page_size=200"),
-      api.get<any>("/branches/?active_only=true").catch(() => []),
-    ])
-      .then(([itemRes, catRes, uomRes, branchRes]) => {
+    api
+      .get<any>("/catalog/items/?page_size=200")
+      .then((itemRes) => {
         const itemList = Array.isArray(itemRes) ? itemRes : (itemRes?.results ?? []);
-        const catList = Array.isArray(catRes) ? catRes : (catRes?.results ?? []);
-        const uomList = Array.isArray(uomRes) ? uomRes : (uomRes?.results ?? []);
-        const branchList = Array.isArray(branchRes) ? branchRes : (branchRes?.results ?? []);
-        setCategories(catList);
-        setUoms(uomList);
-        setBranches(branchList);
-
-        if (itemList.length > 0) {
-          const mapped = itemList.map((i: any) => ({
-            code: i.code,
-            name: i.name,
-            aliases: i.aliases || "",
-            autoReorderEnabled: Boolean(i.auto_reorder_enabled),
-            reorderQuantity: Number(i.reorder_quantity) || 0,
-            type: (i.item_type || "Raw Material") as Item["type"],
-            category: i.category_name || "General",
-            unit: i.uom_code || "Nos",
-            hsnCode: i.hsn_code || "",
-            purchase: Number(i.purchase_price) || 0,
-            sell: Number(i.selling_price) || 0,
-            minSell: Number(i.min_selling_price) || 0,
-            tax: parseTaxRate(i.default_tax_rate),
-            min: Number(i.min_stock_alert) || 0,
-            stock: Number(i.current_stock ?? 0),
-            warehouse: "Kalamassery",
-            status: i.status === "Inactive" ? "Inactive" : "Active",
-            salesFreq: 0,
-            salesQty: 0,
-            lastMovedDays: 0,
-            ageDays: 0,
-            usedIn: Array.isArray(i.used_in) ? i.used_in : [],
-            image: i.image || null,
-          }));
-          setApiItems(mapped);
-        }
+        const mapped = itemList.map((i: any) => ({
+          code: i.code,
+          name: i.name,
+          aliases: i.aliases || "",
+          autoReorderEnabled: Boolean(i.auto_reorder_enabled),
+          reorderQuantity: Number(i.reorder_quantity) || 0,
+          type: (i.item_type || "Raw Material") as Item["type"],
+          category: i.category_name || "General",
+          unit: i.uom_code || "Nos",
+          hsnCode: i.hsn_code || "",
+          purchase: Number(i.purchase_price) || 0,
+          sell: Number(i.selling_price) || 0,
+          minSell: Number(i.min_selling_price) || 0,
+          tax: parseTaxRate(i.default_tax_rate),
+          min: Number(i.min_stock_alert) || 0,
+          stock: Number(i.current_stock ?? 0),
+          warehouse: "Kalamassery",
+          status: i.status === "Inactive" ? "Inactive" : "Active",
+          salesFreq: 0,
+          salesQty: 0,
+          lastMovedDays: 0,
+          ageDays: 0,
+          usedIn: Array.isArray(i.used_in) ? i.used_in : [],
+          image: i.image || null,
+        }));
+        setApiItems(mapped);
       })
       .catch(() => {});
   };
@@ -223,87 +209,6 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
   const items = apiItems.length > 0 ? apiItems : mockItems;
   const rows = preset ? items.filter((i) => i.type === preset) : items;
   const usedIn = (code: string) => boms.filter((b) => b.lines.some((l) => l.code === code)).map((b) => itemName(b.product));
-
-  const handleSave = async (data: Record<string, any>, currentItem: Item | null) => {
-    const inputCat = String(data["Category"] || "").trim();
-    let matchedCat = categories.find((c) => c.name.toLowerCase() === inputCat.toLowerCase());
-    if (!matchedCat && inputCat) {
-      try {
-        const createdCat = await api.post<any>("/catalog/categories/", {
-          name: inputCat,
-          slug: inputCat.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-        });
-        matchedCat = createdCat;
-        setCategories((prev) => [...prev, createdCat]);
-      } catch {
-        // proceed
-      }
-    }
-
-    const inputUom = String(data["Unit"] || "").trim();
-    let matchedUom = uoms.find(
-      (u) =>
-        u.code.toLowerCase() === inputUom.toLowerCase() ||
-        u.name.toLowerCase() === inputUom.toLowerCase()
-    );
-    if (!matchedUom && inputUom) {
-      try {
-        const createdUom = await api.post<any>("/catalog/uoms/", {
-          code: inputUom,
-          name: inputUom,
-        });
-        matchedUom = createdUom;
-        setUoms((prev) => [...prev, createdUom]);
-      } catch {
-        // proceed
-      }
-    }
-
-    const taxVal = String(data["GST rate"] || "18%").replace("%", "").trim();
-    const payload: Record<string, any> = {
-      code: String(data["SKU"] || "").trim().toUpperCase(),
-      name: String(data["Product name"] || "").trim(),
-      item_type: data["Product type"] || preset || "Raw Material",
-      category: matchedCat ? matchedCat.id : (categories[0]?.id || 1),
-      uom: matchedUom ? matchedUom.id : (uoms[0]?.id || 1),
-      purchase_price: Number(data["Purchase price (₹)"]) || 0,
-      selling_price: Number(data["Default selling price (₹)"]) || 0,
-      min_selling_price: Number(data["Minimum selling price (₹)"]) || 0,
-      default_tax_rate: (parseTaxRate(taxVal)).toFixed(2),
-      hsn_code: String(data["HSN / SAC Code"] || "").trim().toUpperCase(),
-      aliases: String(data["Alternate names (comma separated)"] || "").trim(),
-      min_stock_alert: Number(data["Minimum stock level"]) || 0,
-      reorder_quantity: Number(data["Default reorder qty"]) || 0,
-      auto_reorder_enabled: String(data["Auto-reorder alert"] ?? "No") === "Yes",
-      status: data["Status"] || "Active",
-      is_active: data["Status"] !== "Inactive",
-    };
-    const openingQty = Number(data["Opening stock qty"]) || 0;
-    if (!currentItem && openingQty > 0) {
-      payload["opening_stock"] = String(openingQty);
-      if (data["Opening warehouse"]) payload["opening_branch"] = String(data["Opening warehouse"]);
-    }
-
-    if (!payload["code"] || !payload["name"]) {
-      toast.error("Product name and SKU code are required.");
-      return false;
-    }
-
-    try {
-      if (!currentItem) {
-        await api.post("/catalog/items/", payload);
-        toast.success(`Product ${payload["code"]} created on backend`);
-      } else {
-        await api.patch(`/catalog/items/${currentItem.code}/`, payload);
-        toast.success(`Product ${payload["code"]} updated on backend`);
-      }
-      fetchItems();
-      return true;
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to save product to backend");
-      return false;
-    }
-  };
 
   const handleDelete = async (item: Item) => {
     try {
@@ -317,41 +222,12 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
     }
   };
 
-  const categoryOptions = categories.length
-    ? categories.map((c) => c.name)
-    : [
-        "Smart Cards & PVC",
-        "PVC & overlay",
-        "Ribbons & ink",
-        "Lanyard materials",
-        "Fittings",
-        "Holders",
-        "RFID",
-        "Packaging",
-        "ID cards",
-        "Lanyards",
-        "Kits",
-        "Badges",
-        "Consumables",
-        "Services",
-        "General",
-      ];
-
-  const uomOptions = uoms.length
-    ? uoms.map((u) => u.code)
-    : ["Nos", "Sheet", "Roll", "Set", "Kit", "Box", "Job"];
-
   return (
     <>
       <SectionHeader
         title={title}
         description={description}
-        actions={
-          <>
-            <ExportButtons exportEndpoint="/catalog/items/export/" filenamePrefix="inventory_items" moduleName="Inventory" />
-            <Button size="sm" onClick={() => setQuickOpen(true)}>Add with photo &amp; stock</Button>
-          </>
-        }
+        actions={<ExportButtons exportEndpoint="/catalog/items/export/" filenamePrefix="inventory_items" moduleName="Inventory" />}
       />
       {preset ? null : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{(["Raw Material", "Finished Good", "Consumable", "Service"] as const).map((t) => (
@@ -360,11 +236,40 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
       <DataTable rows={rows} getId={(i) => i.code} entity="product" createLabel="New product" search={(i) => `${i.code} ${i.name} ${i.aliases || ""} ${i.category}`} searchPlaceholder="Search name, alias, SKU, category"
         filters={[...(preset ? [] : [{ label: "Types", get: (i: Item) => i.type }]), { label: "Categories", get: (i: Item) => i.category }, { label: "Stock status", get: (i: Item) => stockStatus(i) }, { label: "Statuses", get: (i: Item) => i.status }]}
         removeLabel="Delete"
-        onSave={handleSave}
+        onCreateClick={() => {
+          setEditingProduct(null);
+          setProductDialogOpen(true);
+        }}
+        onEditClick={(item) => {
+          setEditingProduct(item);
+          setProductDialogOpen(true);
+        }}
         onDelete={handleDelete}
         extraActions={[{ label: "Archive", onClick: (i) => toast.success(`${i.name} archived`) }]}
         columns={[
-          { key: "name", header: "Product", sort: (i) => i.name, render: (i) => <div><p className="font-medium">{i.name}</p><p className="font-mono text-xs text-muted-foreground">{i.code}{i.aliases ? ` · ${i.aliases}` : ""}</p></div> },
+          {
+            key: "name",
+            header: "Product",
+            sort: (i) => i.name,
+            render: (i) => {
+              const imgUrl = resolveMediaUrl((i as any).image);
+              return (
+                <div className="flex items-center gap-2.5">
+                  {imgUrl ? (
+                    <img src={imgUrl} alt={i.name} className="size-9 shrink-0 rounded-md border border-border bg-muted/20 object-cover" />
+                  ) : (
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted/30 text-muted-foreground">
+                      <Package className="size-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{i.name}</p>
+                    <p className="truncate font-mono text-xs text-muted-foreground">{i.code}{i.aliases ? ` · ${i.aliases}` : ""}</p>
+                  </div>
+                </div>
+              );
+            },
+          },
           ...(preset ? [] : [{ key: "type", header: "Type", sort: (i: Item) => i.type, render: (i: Item) => <TypeBadge type={i.type} /> }]),
           { key: "cat", header: "Category", sort: (i) => i.category, render: (i) => i.category },
           { key: "unit", header: "Unit", render: (i) => i.unit },
@@ -384,33 +289,28 @@ function ProductTable({ preset, title, description }: { preset?: Item["type"]; t
           { key: "minlvl", header: "Min. level", align: "right", render: (i) => i.type === "Service" ? <M>—</M> : qty(i.min) },
           stockCol, statusCol,
         ]}
-        detail={(i) => <DetailGrid items={[["Name", i.name], ["Aliases", i.aliases || "—"], ["SKU", i.code], ["Type", <TypeBadge key="t" type={i.type} />], ["Category", i.category], ["Unit", i.unit], ["HSN / SAC", i.hsnCode || "—"], ["Purchase price", inr(i.purchase)], ["Default selling price", i.sell ? inr(i.sell) : "—"], ["Minimum selling price", i.sell ? inr(i.minSell) : "—"], ["GST rate", `${i.tax}%`], ["Minimum stock level", qty(i.min, i.unit)], ["Auto reorder", i.autoReorderEnabled ? `Yes (Suggest ${i.reorderQuantity || "Auto"} ${i.unit})` : "No"], ["Current stock", qty(i.stock, i.unit)], ["Warehouse", i.warehouse], ...(i.type === "Raw Material" ? [["Used in", ((i as any).usedIn && (i as any).usedIn.length > 0 ? (i as any).usedIn.join(", ") : usedIn(i.code).join(", ")) || "—"] as [string, string]] : []), ...(i.expiry ? [["Expiry", i.expiry] as [string, string]] : [])]} />}
-        form={(i) => <FormGrid fields={[
-          { label: "Product name", value: i?.name, wide: true },
-          { label: "Alternate names (comma separated)", value: i?.aliases ?? "", wide: true, required: false },
-          { label: "SKU", value: i?.code },
-          { label: "Product type", value: i?.type ?? preset, options: ["Raw Material", "Finished Good", "Consumable", "Service"] },
-          { label: "Category", value: i?.category, options: categoryOptions },
-          { label: "Unit", value: i?.unit, options: uomOptions },
-          { label: "HSN / SAC Code", value: i?.hsnCode ?? "", required: false },
-          { label: "Purchase price (₹)", value: i?.purchase, type: "number" },
-          { label: "Default selling price (₹)", value: i?.sell, type: "number" },
-          { label: "Minimum selling price (₹)", value: i?.minSell, type: "number" },
-          { label: "GST rate", value: i ? `${i.tax}%` : "18%", options: ["0%", "5%", "12%", "18%", "28%"] },
-          { label: "Minimum stock level", value: i?.min, type: "number" },
-          { label: "Default reorder qty", value: i?.reorderQuantity ?? 0, type: "number", required: false },
-          { label: "Auto-reorder alert", value: i?.autoReorderEnabled ? "Yes" : "No", options: ["No", "Yes"], required: false },
-          ...(!i ? [
-            { label: "Opening stock qty", value: 0, type: "number", required: false },
-            ...(branches.length ? [{ label: "Opening warehouse", value: branches[0]?.name, options: branches.map((b) => b.name), required: false }] : []),
-          ] : []),
-          { label: "Status", value: i?.status ?? "Active", options: ["Active", "Inactive"] },
-        ]} />}
+        detail={(i) => {
+          const imgUrl = resolveMediaUrl((i as any).image);
+          return (
+            <div className="space-y-4">
+              {imgUrl ? (
+                <div className="w-fit rounded-lg border border-border bg-muted/20 p-2">
+                  <img src={imgUrl} alt={i.name} className="max-h-48 rounded object-contain" />
+                </div>
+              ) : null}
+              <DetailGrid items={[["Name", i.name], ["Aliases", i.aliases || "—"], ["SKU", i.code], ["Type", <TypeBadge key="t" type={i.type} />], ["Category", i.category], ["Unit", i.unit], ["HSN / SAC", i.hsnCode || "—"], ["Purchase price", inr(i.purchase)], ["Default selling price", i.sell ? inr(i.sell) : "—"], ["Minimum selling price", i.sell ? inr(i.minSell) : "—"], ["GST rate", `${i.tax}%`], ["Minimum stock level", qty(i.min, i.unit)], ["Auto reorder", i.autoReorderEnabled ? `Yes (Suggest ${i.reorderQuantity || "Auto"} ${i.unit})` : "No"], ["Current stock", qty(i.stock, i.unit)], ["Warehouse", i.warehouse], ...(i.type === "Raw Material" ? [["Used in", ((i as any).usedIn && (i as any).usedIn.length > 0 ? (i as any).usedIn.join(", ") : usedIn(i.code).join(", ")) || "—"] as [string, string]] : []), ...(i.expiry ? [["Expiry", i.expiry] as [string, string]] : [])]} />
+            </div>
+          );
+        }}
       />
       <QuickCreateProductDialog
-        open={quickOpen}
-        onOpenChange={setQuickOpen}
+        open={productDialogOpen}
+        onOpenChange={(open) => {
+          setProductDialogOpen(open);
+          if (!open) setEditingProduct(null);
+        }}
         defaultType={preset || "Finished Good"}
+        editItem={editingProduct}
         onCreated={() => fetchItems()}
       />
     </>
@@ -482,7 +382,7 @@ export function StockOverview() {
     let computedStatus = "In stock";
     if (currentStock <= 0) {
       computedStatus = "Out of stock";
-    } else if (currentStock < minAlert) {
+    } else if (minAlert > 0 && currentStock <= minAlert) {
       computedStatus = "Low stock";
     }
 
@@ -963,33 +863,32 @@ export function StockAdjustments() {
           </DialogHeader>
           <div className="grid gap-4">
             <Field label="Warehouse" required>
-              <Select value={branchCode} onValueChange={setBranchCode}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select warehouse" />
-                </SelectTrigger>
-                <SelectContent>
-                  {branches.map((b) => (
-                    <SelectItem key={b.code} value={b.code}>
-                      {b.name} ({b.code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                value={branchCode}
+                onValueChange={setBranchCode}
+                placeholder="Select warehouse"
+                searchPlaceholder="Search warehouse or code..."
+                options={branches.map((b) => ({
+                  value: b.code,
+                  label: `${b.name} (${b.code})`,
+                  keywords: [b.code, b.name].filter(Boolean),
+                }))}
+              />
             </Field>
 
             <Field label="Item" required>
-              <Select value={code} onValueChange={setCode}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select item" />
-                </SelectTrigger>
-                <SelectContent>
-                  {items.map((i) => (
-                    <SelectItem key={i.code} value={i.code}>
-                      {i.name} ({i.code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                value={code}
+                onValueChange={setCode}
+                placeholder="Select item"
+                searchPlaceholder="Search product name, alias, SKU..."
+                options={items.map((i) => ({
+                  value: i.code,
+                  label: `${i.name} (${i.code})`,
+                  description: i.aliases || undefined,
+                  keywords: [i.code, i.name, i.aliases || ""].filter(Boolean),
+                }))}
+              />
             </Field>
 
             <Field label="Adjust by quantity (positive to add, negative to deduct)" required>
@@ -1398,49 +1297,70 @@ export function StockTransfers() {
                 <span className="text-xs font-medium text-foreground/80">Item <span className="text-destructive">*</span></span>
                 <button type="button" onClick={() => setProdQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add product</button>
               </div>
-              <Select value={itemCode} onValueChange={setItemCode}>
-                <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Select item" /></SelectTrigger>
-                <SelectContent>
-                  {items.map((i) => (
-                    <SelectItem key={i.code} value={i.code}>{i.name} ({i.code})</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                value={itemCode}
+                onValueChange={setItemCode}
+                placeholder="Select item"
+                searchPlaceholder="Search product name, alias, SKU..."
+                options={items.map((i) => ({
+                  value: i.code,
+                  label: `${i.name} (${i.code})`,
+                  description: i.aliases || undefined,
+                  keywords: [i.code, i.name, i.aliases || ""].filter(Boolean),
+                }))}
+              />
             </div>
 
             {transferType === "Internal" ? (
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5 text-sm">
+                <div className="grid min-w-0 gap-1.5 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-foreground/80">From warehouse *</span>
                     <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button>
                   </div>
-                  <Select value={fromBranch} onValueChange={setFromBranch}>
-                    <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Source" /></SelectTrigger>
-                    <SelectContent>
-                      {branches.map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    value={fromBranch}
+                    onValueChange={setFromBranch}
+                    placeholder="Source"
+                    searchPlaceholder="Search warehouse..."
+                    options={branches.map((b) => ({
+                      value: b.code,
+                      label: `${b.name} (${b.code})`,
+                      keywords: [b.code, b.name].filter(Boolean),
+                    }))}
+                  />
                 </div>
                 <Field label="To warehouse" required>
-                  <Select value={toBranch} onValueChange={setToBranch}>
-                    <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Destination" /></SelectTrigger>
-                    <SelectContent>
-                      {branches.filter((b) => b.code !== fromBranch).map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    value={toBranch}
+                    onValueChange={setToBranch}
+                    placeholder="Destination"
+                    searchPlaceholder="Search warehouse..."
+                    options={branches
+                      .filter((b) => b.code !== fromBranch)
+                      .map((b) => ({
+                        value: b.code,
+                        label: `${b.name} (${b.code})`,
+                        keywords: [b.code, b.name].filter(Boolean),
+                      }))}
+                  />
                 </Field>
               </div>
             ) : (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label={transferType === "Loan Out" ? "Issue from warehouse" : "Receive into warehouse"} required>
-                    <Select value={transferType === "Loan Out" ? fromBranch : toBranch || fromBranch} onValueChange={transferType === "Loan Out" ? setFromBranch : setToBranch}>
-                      <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Select warehouse" /></SelectTrigger>
-                      <SelectContent>
-                        {branches.map((b) => <SelectItem key={b.code} value={b.code}>{b.name} ({b.code})</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                    <SearchableSelect
+                      value={transferType === "Loan Out" ? fromBranch : toBranch || fromBranch}
+                      onValueChange={transferType === "Loan Out" ? setFromBranch : setToBranch}
+                      placeholder="Select warehouse"
+                      searchPlaceholder="Search warehouse..."
+                      options={branches.map((b) => ({
+                        value: b.code,
+                        label: `${b.name} (${b.code})`,
+                        keywords: [b.code, b.name].filter(Boolean),
+                      }))}
+                    />
                   </Field>
                   <Field label="External company name" required>
                     <Input value={partyName} onChange={(e) => setPartyName(e.target.value)} placeholder="Partner company name" className="h-9" />
@@ -1747,17 +1667,18 @@ function FilteredList({
                         )}
                       </TableCell>
                       <TableCell>
-                        <Select
+                        <SearchableSelect
                           value={s.supplier_id}
                           onValueChange={(v) => setSuggestions((prev) => prev.map((x, j) => (j === idx ? { ...x, supplier_id: v } : x)))}
-                        >
-                          <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Choose supplier" /></SelectTrigger>
-                          <SelectContent>
-                            {supChoices.map((sup) => (
-                              <SelectItem key={sup.id} value={String(sup.id)}>{sup.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          placeholder="Choose supplier"
+                          searchPlaceholder="Search supplier..."
+                          className="h-8 text-xs"
+                          options={supChoices.map((sup) => ({
+                            value: String(sup.id),
+                            label: sup.name,
+                            keywords: [sup.code || "", sup.gstin || ""].filter(Boolean),
+                          }))}
+                        />
                       </TableCell>
                       <TableCell className="text-right">
                         <Input
@@ -2360,9 +2281,9 @@ export function CustomerReserveStockSection() {
   const canCreate = useCan("Create", "Inventory");
   const canEdit = useCan("Edit", "Inventory");
   const [rows, setRows] = useState<ReserveRow[]>([]);
-  const [customers, setCustomers] = useState<{ id: number; name: string }[]>([]);
-  const [itemsList, setItemsList] = useState<{ id: number; code: string; name: string }[]>([]);
-  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [customers, setCustomers] = useState<{ id: number; name: string; code?: string; phone?: string; city?: string }[]>([]);
+  const [itemsList, setItemsList] = useState<{ id: number; code: string; name: string; aliases?: string }[]>([]);
+  const [branches, setBranches] = useState<{ id: number; name: string; code?: string }[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({ customer: "", item: "", branch: "", storage_location: "", initial_quantity: "100", notes: "" });
   const [issueRow, setIssueRow] = useState<ReserveRow | null>(null);
@@ -2408,19 +2329,30 @@ export function CustomerReserveStockSection() {
       }
       if (custRes.status === "fulfilled") {
         const list = Array.isArray(custRes.value) ? custRes.value : (custRes.value?.results ?? []);
-        const mapped = list.map((c: any) => ({ id: Number(c.id), name: c.name }));
+        const mapped = list.map((c: any) => ({
+          id: Number(c.id),
+          name: c.name,
+          code: c.code || "",
+          phone: c.phone || "",
+          city: c.city || "",
+        }));
         setCustomers(mapped);
         if (mapped[0] && !createForm.customer) setCreateForm((p) => ({ ...p, customer: String(mapped[0].id) }));
       }
       if (itemRes.status === "fulfilled") {
         const list = Array.isArray(itemRes.value) ? itemRes.value : (itemRes.value?.results ?? []);
-        const mapped = list.map((i: any) => ({ id: Number(i.id), code: i.code, name: i.name }));
+        const mapped = list.map((i: any) => ({
+          id: Number(i.id),
+          code: i.code,
+          name: i.name,
+          aliases: i.aliases || "",
+        }));
         setItemsList(mapped);
         if (mapped[0] && !createForm.item) setCreateForm((p) => ({ ...p, item: String(mapped[0].id) }));
       }
       if (branchRes.status === "fulfilled") {
         const list = Array.isArray(branchRes.value) ? branchRes.value : (branchRes.value?.results ?? []);
-        const mapped = list.map((b: any) => ({ id: Number(b.id), name: b.name }));
+        const mapped = list.map((b: any) => ({ id: Number(b.id), name: b.name, code: b.code || "" }));
         setBranches(mapped);
         if (mapped[0] && !createForm.branch) setCreateForm((p) => ({ ...p, branch: String(mapped[0].id) }));
       }
@@ -2665,23 +2597,45 @@ export function CustomerReserveStockSection() {
           </DialogHeader>
           <div className="grid gap-3">
             <Field label="Customer / College *" required>
-              <Select value={createForm.customer} onValueChange={(v) => setCreateForm({ ...createForm, customer: v })}>
-                <SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger>
-                <SelectContent>{customers.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect
+                value={createForm.customer}
+                onValueChange={(v) => setCreateForm({ ...createForm, customer: v })}
+                placeholder="Select customer"
+                searchPlaceholder="Search customer or code..."
+                options={customers.map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                  keywords: [c.code || "", c.phone || "", c.city || ""].filter(Boolean),
+                }))}
+              />
             </Field>
             <Field label="Product / Item *" required>
-              <Select value={createForm.item} onValueChange={(v) => setCreateForm({ ...createForm, item: v })}>
-                <SelectTrigger><SelectValue placeholder="Select item" /></SelectTrigger>
-                <SelectContent>{itemsList.map((i) => <SelectItem key={i.id} value={String(i.id)}>{i.code} · {i.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect
+                value={createForm.item}
+                onValueChange={(v) => setCreateForm({ ...createForm, item: v })}
+                placeholder="Select item"
+                searchPlaceholder="Search product name, alias, SKU..."
+                options={itemsList.map((i) => ({
+                  value: String(i.id),
+                  label: `${i.code} · ${i.name}`,
+                  description: i.aliases || undefined,
+                  keywords: [i.code, i.name, i.aliases || ""].filter(Boolean),
+                }))}
+              />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Store Warehouse *" required>
-                <Select value={createForm.branch} onValueChange={(v) => setCreateForm({ ...createForm, branch: v })}>
-                  <SelectTrigger><SelectValue placeholder="Select warehouse" /></SelectTrigger>
-                  <SelectContent>{branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
-                </Select>
+                <SearchableSelect
+                  value={createForm.branch}
+                  onValueChange={(v) => setCreateForm({ ...createForm, branch: v })}
+                  placeholder="Select warehouse"
+                  searchPlaceholder="Search warehouse..."
+                  options={branches.map((b) => ({
+                    value: String(b.id),
+                    label: b.name,
+                    keywords: [b.code || ""].filter(Boolean),
+                  }))}
+                />
               </Field>
               <Field label="Initial Stored Qty *" required>
                 <Input type="number" min={1} value={createForm.initial_quantity} onChange={(e) => setCreateForm({ ...createForm, initial_quantity: e.target.value })} />

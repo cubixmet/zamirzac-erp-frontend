@@ -8,12 +8,13 @@ import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid, FormGrid } from "@/components/erp/DataTable";
 import { ExportButtons, SectionHeader } from "@/components/erp/ModuleLayout";
-import { AttachmentPanel, Field, printDocumentSheet } from "@/components/sales/shared";
+import { AttachmentPanel, Field, pickFilesFromChangeEvent, printDocumentSheet, QueuedFileThumbnails, useQueuedFilePreviews } from "@/components/sales/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, ApiError, getStoredUser, purchasesApi, resolveMediaUrl } from "@/lib/api";
@@ -25,6 +26,8 @@ import type { Attachment } from "@/data/sales";
 import { items, itemName, pTotals, purchaseAttachments, purchaseOrders, purchaseReturns, supplierPayments, suppliers, type Bill, type PLine, type PO, type PurchaseReturn } from "@/data/ops";
 import { hydrateOpsFromApi, ops, useOps } from "@/data/ops-store";
 import { QuickCreateBranchDialog, QuickCreateProductDialog, QuickCreateSupplierDialog } from "@/components/erp/QuickCreateModals";
+import { TakePhotoButton } from "@/components/hr/LiveCameraCapture";
+import { FiscalLockBanner, FiscalRecoveryDialog, parseFiscalLockError, useFiscalLockCheck } from "@/components/erp/FiscalLockGuard";
 import { LineEditor, Steps, axis, chartColors, k, sum, tip } from "./common";
 
 const buyable = items.filter((i) => i.type === "Raw Material" || i.type === "Consumable");
@@ -566,6 +569,7 @@ export function NewPurchaseOrder() {
         backendId: item.id,
         code: item.code,
         name: item.name,
+        aliases: item.aliases || "",
         category: item.category_name || "Raw Materials",
         type: (item.item_type || "Raw Material") as any,
         uom: item.uom_code || "Nos",
@@ -681,17 +685,25 @@ export function NewPurchaseOrder() {
         </>
       } />
       <Panel title="Order details">
-        <div className="grid gap-4 md:grid-cols-4">
-          <div className="grid gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
-              <button type="button" onClick={() => setSupQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add supplier</button>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
+              <button type="button" onClick={() => setSupQuickOpen(true)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">+ Add supplier</button>
             </div>
             {suppliersList.length > 0 ? (
-              <Select value={supplierId} onValueChange={setSupplierId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{suppliersList.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect
+                value={supplierId}
+                onValueChange={setSupplierId}
+                placeholder="Select supplier"
+                searchPlaceholder="Search supplier name, code, GSTIN, city..."
+                options={suppliersList.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  description: [s.city !== "—" ? s.city : "", s.gstin !== "—" ? s.gstin : ""].filter(Boolean).join(" · "),
+                  keywords: [s.code || "", s.gstin || "", s.city || ""].filter(Boolean),
+                }))}
+              />
             ) : (
               <div className="text-xs text-muted-foreground py-2">No suppliers yet. Click + Add supplier.</div>
             )}
@@ -707,17 +719,23 @@ export function NewPurchaseOrder() {
               </SelectContent>
             </Select>
           </Field>
-          <div className="grid gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground/80">Deliver to</span>
-              <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add warehouse</button>
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-medium text-foreground/80">Deliver to</span>
+              <button type="button" onClick={() => setBranchQuickOpen(true)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">+ Add warehouse</button>
             </div>
-            <Select value={deliverTo} onValueChange={setDeliverTo}>
-              <SelectTrigger><SelectValue placeholder="Select warehouse" /></SelectTrigger>
-              <SelectContent>
-                {branchesList.map((b) => <SelectItem key={b.id} value={b.name}>{b.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              value={deliverTo}
+              onValueChange={setDeliverTo}
+              placeholder="Select warehouse"
+              searchPlaceholder="Search branch or warehouse..."
+              options={branchesList.map((b) => ({
+                value: b.name,
+                label: b.name,
+                description: b.code || undefined,
+                keywords: [b.code || ""].filter(Boolean),
+              }))}
+            />
           </div>
         </div>
         {sup ? <p className="mt-3 text-xs text-muted-foreground">{sup.city} · GSTIN {sup.gstin} · {sup.terms}</p> : null}
@@ -1021,6 +1039,11 @@ function BillReview({
   const [updating, setUpdating] = useState(false);
   const [billDocs, setBillDocs] = useState<Attachment[]>([]);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string; nextStage?: Bill["stage"] }>({
+    open: false,
+    message: "",
+  });
+  const fiscalGuard = useFiscalLockCheck(bill?.iso || "", Boolean(bill));
 
   const loadBillDocs = (b: Bill) => {
     api.get<any>("/documents/?category=Purchases&page_size=200")
@@ -1073,6 +1096,12 @@ function BillReview({
       onUpdated?.();
       onClose();
     } catch (err: any) {
+      const fiscal = parseFiscalLockError(err);
+      if (fiscal.isFiscalError) {
+        setFiscalRecovery({ open: true, message: fiscal.message, nextStage: newStage });
+        toast.error(fiscal.message);
+        return;
+      }
       toast.error(err?.message || `Failed to update ${bill.id}`);
     } finally {
       setUpdating(false);
@@ -1132,6 +1161,14 @@ function BillReview({
             <DialogDescription>Supplier bill {bill.supplierBillNo} · GSTIN {bill.gstin}</DialogDescription>
           </DialogHeader>
           <Steps steps={billSteps} current={idx === 3 ? 4 : idx} />
+          <FiscalLockBanner
+            targetDate={bill.iso}
+            closedFy={fiscalGuard.closedFy}
+            lockedPeriod={fiscalGuard.lockedPeriod}
+            canManageAccounting={fiscalGuard.canManageAccounting}
+            reopening={fiscalGuard.reopening}
+            onReopen={fiscalGuard.reopenAndUnlock}
+          />
           <DetailGrid
             items={[
               ["Bill date", bill.date],
@@ -1241,6 +1278,21 @@ function BillReview({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <FiscalRecoveryDialog
+        open={fiscalRecovery.open}
+        onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+        errorMessage={fiscalRecovery.message}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening || updating}
+        onReopenAndRetry={async () => {
+          const ok = await fiscalGuard.reopenAndUnlock();
+          if (ok) {
+            const stg = fiscalRecovery.nextStage || "Posted";
+            setFiscalRecovery((p) => ({ ...p, open: false }));
+            await updateStage(stg);
+          }
+        }}
+      />
     </>
   );
 }
@@ -1265,12 +1317,38 @@ export function NewBill() {
   const [billFiles, setBillFiles] = useState<File[]>([]);
   const [linkedPoId, setLinkedPoId] = useState<number | null>(null);
   const billFileRef = useRef<HTMLInputElement>(null);
+  const billFilePreviews = useQueuedFilePreviews(billFiles);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string }>({ open: false, message: "" });
+  const fiscalGuard = useFiscalLockCheck(billDate, true);
+  const billDraftHydratedRef = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
     const pendingPo =
       params.get("po") ||
       (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("pending_po_convert") : null);
+    if (!pendingPo && typeof window !== "undefined") {
+      try {
+        const raw = window.sessionStorage.getItem("erp_draft_new_bill");
+        if (raw) {
+          const d = JSON.parse(raw);
+          if (d && typeof d === "object") {
+            if (d.supplierId) setSupplierId(String(d.supplierId));
+            if (d.branchId) setBranchId(String(d.branchId));
+            if (typeof d.billNo === "string") setBillNo(d.billNo);
+            if (d.billDate) setBillDate(String(d.billDate));
+            if (d.dueDate) setDueDate(String(d.dueDate));
+            if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines);
+            if (typeof d.paid === "number") setPaid(d.paid);
+            setRestoredDraft(true);
+          }
+        }
+      } catch {
+        // Ignore corrupted draft
+      }
+    }
+    billDraftHydratedRef.current = true;
     if (pendingPo && typeof sessionStorage !== "undefined") {
       sessionStorage.removeItem("pending_po_convert");
     }
@@ -1316,6 +1394,7 @@ export function NewBill() {
         backendId: item.id,
         code: item.code,
         name: item.name,
+        aliases: item.aliases || "",
         category: item.category_name || "Raw Materials",
         type: (item.item_type || "Raw Material") as any,
         uom: item.uom_code || "Nos",
@@ -1359,6 +1438,21 @@ export function NewBill() {
       toast.error("Failed to load suppliers and items");
     });
   }, []);
+
+  useEffect(() => {
+    if (!billDraftHydratedRef.current || linkedPoId || typeof window === "undefined") return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.sessionStorage.setItem(
+          "erp_draft_new_bill",
+          JSON.stringify({ supplierId, branchId, billNo, billDate, dueDate, lines, paid }),
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [linkedPoId, supplierId, branchId, billNo, billDate, dueDate, lines, paid]);
 
   const sup = suppliersList.find((s) => String(s.id) === String(supplierId)) ?? suppliersList[0];
   const t = pTotals(lines);
@@ -1446,10 +1540,17 @@ export function NewBill() {
           toast.success(`Saved ${billFiles.length} bill attachment(s)`);
         }
       }
+      if (typeof window !== "undefined") window.sessionStorage.removeItem("erp_draft_new_bill");
       void hydrateOpsFromApi();
       toast.success(`Purchase bill ${res?.code || ""} created successfully`);
       nav({ to: "/purchase/$section", params: { section: "bills" } });
     } catch (err: any) {
+      const fiscal = stage === "Posted" ? parseFiscalLockError(err) : { isFiscalError: false, message: "" };
+      if (fiscal.isFiscalError) {
+        setFiscalRecovery({ open: true, message: fiscal.message });
+        toast.error(fiscal.message);
+        return;
+      }
       const errorMsg =
         err?.fieldErrors
           ? Object.entries(err.fieldErrors)
@@ -1480,35 +1581,71 @@ export function NewBill() {
         }
       />
       <Steps steps={billSteps} current={step} />
+      <FiscalLockBanner
+        targetDate={billDate}
+        closedFy={fiscalGuard.closedFy}
+        lockedPeriod={fiscalGuard.lockedPeriod}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening}
+        onReopen={fiscalGuard.reopenAndUnlock}
+      />
+      {restoredDraft ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">Unsaved purchase bill draft restored automatically.</span>
+          <button
+            type="button"
+            className="font-medium text-destructive hover:underline"
+            onClick={() => {
+              if (typeof window !== "undefined") window.sessionStorage.removeItem("erp_draft_new_bill");
+              setRestoredDraft(false);
+              setBillNo("SCM/26-27/512");
+              setPaid(0);
+              toast.info("Cleared saved bill draft");
+            }}
+          >
+            Discard &amp; start fresh
+          </button>
+        </div>
+      ) : null}
       <Panel title="Supplier & bill">
-        <div className="grid gap-4 md:grid-cols-5">
-          <div className="grid gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
-              {step === 0 ? <button type="button" onClick={() => setSupQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-medium text-foreground/80">Supplier <span className="text-destructive">*</span></span>
+              {step === 0 ? <button type="button" onClick={() => setSupQuickOpen(true)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
             </div>
-            <Select value={supplierId} onValueChange={setSupplierId} disabled={step > 0}>
-              <SelectTrigger><SelectValue placeholder="Select supplier" /></SelectTrigger>
-              <SelectContent>
-                {suppliersList.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              value={supplierId}
+              onValueChange={setSupplierId}
+              disabled={step > 0}
+              placeholder="Select supplier"
+              searchPlaceholder="Search supplier name, city, GSTIN..."
+              options={suppliersList.map((s) => ({
+                value: s.id,
+                label: s.name,
+                description: [s.city !== "—" ? s.city : "", s.gstin !== "—" ? s.gstin : ""].filter(Boolean).join(" · "),
+                keywords: [s.gstin || "", s.city || ""].filter(Boolean),
+              }))}
+            />
           </div>
-          <div className="grid gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground/80">Branch / Warehouse</span>
-              {step === 0 ? <button type="button" onClick={() => setBranchQuickOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-medium text-foreground/80">Branch / Warehouse</span>
+              {step === 0 ? <button type="button" onClick={() => setBranchQuickOpen(true)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">+ Add</button> : null}
             </div>
-            <Select value={branchId} onValueChange={setBranchId} disabled={step > 0 || branchesList.length === 0}>
-              <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
-              <SelectContent>
-                {branchesList.map((b) => (
-                  <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              value={branchId}
+              onValueChange={setBranchId}
+              disabled={step > 0 || branchesList.length === 0}
+              placeholder="Select branch"
+              searchPlaceholder="Search branch or warehouse..."
+              options={branchesList.map((b) => ({
+                value: String(b.id),
+                label: b.name,
+                description: b.code || undefined,
+                keywords: [b.code || ""].filter(Boolean),
+              }))}
+            />
           </div>
           <Field label="Supplier bill number" required>
             <Input value={billNo} onChange={(e) => setBillNo(e.target.value)} disabled={step > 0} />
@@ -1556,34 +1693,38 @@ export function NewBill() {
         <Panel
           title="Bill images & PDFs"
           actions={
-            <>
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={billFileRef}
                 type="file"
                 multiple
                 hidden
                 onChange={(e) => {
-                  if (e.target.files?.length) setBillFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
-                  if (billFileRef.current) billFileRef.current.value = "";
+                  const picked = pickFilesFromChangeEvent(e);
+                  if (picked.length) setBillFiles((prev) => [...prev, ...picked]);
                 }}
               />
               <Button type="button" size="sm" variant="outline" onClick={() => billFileRef.current?.click()}>
                 <Upload className="size-4 mr-1.5" /> Upload bill copy
               </Button>
-            </>
+              <TakePhotoButton
+                filenamePrefix="purchase_bill"
+                onCaptureFile={(file) => {
+                  setBillFiles((prev) => [...prev, file]);
+                  toast.success("Bill photo captured and queued");
+                }}
+              />
+            </div>
           }
         >
           {billFiles.length === 0 ? (
             <p className="text-xs text-muted-foreground">Attach vendor invoice image or PDF copy; saved with the bill.</p>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {billFiles.map((f, idx) => (
-                <div key={`${f.name}-${idx}`} className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs">
-                  <span className="max-w-44 truncate font-medium">{f.name}</span>
-                  <button type="button" className="text-destructive hover:underline" onClick={() => setBillFiles((prev) => prev.filter((_, k) => k !== idx))}>Remove</button>
-                </div>
-              ))}
-            </div>
+            <QueuedFileThumbnails
+              previews={billFilePreviews}
+              onRemove={(idx) => setBillFiles((prev) => prev.filter((_, k) => k !== idx))}
+              pendingLabel="Will save with bill"
+            />
           )}
         </Panel>
       </div>
@@ -1645,6 +1786,23 @@ export function NewBill() {
           const mapped = { id: String(item.id), backendId: item.id, code: item.code, name: item.name, category: item.category_name || "General", type: item.item_type || "Raw Material", unit: item.uom_code || "Nos", uom: item.uom_code || "Nos", purchase: Number(item.purchase_price) || 0, selling: Number(item.selling_price) || 0, tax: parseTaxRate(item.default_tax_rate), stock: 0, min: 0, max: 1000, reorder: 0, supplierId: "", supplier: "—", leadDays: 7, location: "Main" };
           setCatalogItems((prev) => [...prev, mapped]);
           setLines((prev) => [...prev, { code: mapped.code, qty: 1, rate: mapped.purchase || 0, discount: 0, tax: parseTaxRate(mapped.tax) }]);
+        }}
+      />
+      <FiscalRecoveryDialog
+        open={fiscalRecovery.open}
+        onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+        errorMessage={fiscalRecovery.message}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening || submitting}
+        onReopenAndRetry={async () => {
+          const ok = await fiscalGuard.reopenAndUnlock();
+          if (ok) {
+            setFiscalRecovery((p) => ({ ...p, open: false }));
+            await submitBill("Posted");
+          }
+        }}
+        onSaveDraft={async () => {
+          await submitBill("Draft");
         }}
       />
     </>
@@ -1724,6 +1882,7 @@ export function AiDocuments() {
           backendId: i.id,
           code: i.code,
           name: i.name,
+          aliases: i.aliases || "",
           purchase: Number(i.purchase_price) || 0,
           tax: parseTaxRate(i.default_tax_rate),
         }));
@@ -2103,6 +2262,14 @@ export function AiDocuments() {
               <Button onClick={() => ref.current?.click()}>
                 <Upload className="mr-2 size-4" /> Choose invoice file
               </Button>
+              <TakePhotoButton
+                size="default"
+                label="Take photo of bill"
+                title="Capture vendor bill with camera"
+                description="Hold the printed vendor invoice steady in frame, capture, and AI will extract supplier and line items."
+                filenamePrefix="ai_bill"
+                onCaptureFile={(file) => onFile(file)}
+              />
               <Button variant="outline" onClick={sample}>
                 <Sparkles className="mr-2 size-4 text-accent" /> Try sample tax invoice
               </Button>
@@ -2298,18 +2465,19 @@ export function AiDocuments() {
                     {confBadge(supplierConf)}
                   </div>
                   {editing && suppliersList.length > 0 ? (
-                    <Select value={supplierId} onValueChange={handleSupplierSelect}>
-                      <SelectTrigger className="h-8">
-                        <SelectValue placeholder="Select supplier" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {suppliersList.map((s) => (
-                          <SelectItem key={s.id} value={String(s.id)}>
-                            {s.name} ({s.gstin || "No GSTIN"})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <SearchableSelect
+                      value={supplierId}
+                      onValueChange={handleSupplierSelect}
+                      placeholder="Select supplier"
+                      searchPlaceholder="Search supplier name or GSTIN..."
+                      className="h-8"
+                      options={suppliersList.map((s) => ({
+                        value: String(s.id),
+                        label: s.name,
+                        description: s.gstin || "No GSTIN",
+                        keywords: [s.gstin || "", s.city || ""].filter(Boolean),
+                      }))}
+                    />
                   ) : (
                     <p className="text-sm font-semibold text-foreground">{supplierName || "—"}</p>
                   )}
@@ -2471,21 +2639,21 @@ export function AiDocuments() {
                         <tr key={i} className={l.conf < 75 ? "bg-amber-500/5" : ""}>
                           <td className="p-3">
                             {editing && catalogItems.length > 0 ? (
-                              <Select
-                                value={l.itemId ? String(l.itemId) : l.code}
-                                onValueChange={(val) => handleItemSelect(i, val)}
-                              >
-                                <SelectTrigger className="h-8 max-w-[200px]">
-                                  <SelectValue placeholder="Select catalog item" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {catalogItems.map((ci) => (
-                                    <SelectItem key={ci.id} value={String(ci.id)}>
-                                      {ci.code} - {ci.name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <div className="min-w-[180px] max-w-[240px]">
+                                <SearchableSelect
+                                  value={l.itemId ? String(l.itemId) : l.code}
+                                  onValueChange={(val) => handleItemSelect(i, val)}
+                                  placeholder="Select catalog item"
+                                  searchPlaceholder="Search product name, alias, code..."
+                                  className="h-8"
+                                  options={catalogItems.map((ci) => ({
+                                    value: String(ci.id),
+                                    label: `${ci.code} - ${ci.name}`,
+                                    description: ci.aliases || undefined,
+                                    keywords: [ci.code, ci.name, ci.aliases || ""].filter(Boolean),
+                                  }))}
+                                />
+                              </div>
                             ) : (
                               <div>
                                 <p className="font-medium text-foreground">{l.name}</p>

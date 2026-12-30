@@ -8,6 +8,7 @@ import { EmptyState, Panel, TableLoading } from "@/components/erp/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { GstinInsight } from "./GstinInsight";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -58,6 +59,8 @@ export function DataTable<T>({
   date,
   onSave,
   onDelete,
+  onCreateClick,
+  onEditClick,
   serverSide,
 }: {
   rows: T[];
@@ -82,6 +85,10 @@ export function DataTable<T>({
   onSave?: (data: Record<string, any>, item: T | null) => Promise<boolean | void> | void;
   /** Callback when a record is deleted or voided */
   onDelete?: (item: T) => Promise<boolean | void> | void;
+  /** Optional custom handler for the create button instead of DataTable's built-in form dialog */
+  onCreateClick?: (() => void) | undefined;
+  /** Optional custom handler for the row Edit action instead of DataTable's built-in form dialog */
+  onEditClick?: ((r: T) => void) | undefined;
   /** Optional server-side pagination and query interface */
   serverSide?: ServerSidePagination | undefined;
 }) {
@@ -149,7 +156,7 @@ export function DataTable<T>({
   const pages = Math.max(1, Math.ceil(totalCount / activePageSize));
   const current = isServerSide ? Math.max(0, Math.min(serverSide.page, pages - 1)) : Math.min(page, pages - 1);
   const visible = isServerSide ? rows : filtered.slice(current * activePageSize, current * activePageSize + activePageSize);
-  const hasActions = !!(detail || form || removeLabel || extraActions.length);
+  const hasActions = !!(detail || form || onEditClick || removeLabel || extraActions.length);
   const actionsFor = (r: T) => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -157,7 +164,7 @@ export function DataTable<T>({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {detail ? <DropdownMenuItem onClick={() => setViewing(r)}><Eye className="size-4" /> View details</DropdownMenuItem> : null}
-        {form && canEdit ? <DropdownMenuItem onClick={() => setEditing(r)}><Pencil className="size-4" /> Edit</DropdownMenuItem> : null}
+        {(form || onEditClick) && canEdit ? <DropdownMenuItem onClick={() => (onEditClick ? onEditClick(r) : setEditing(r))}><Pencil className="size-4" /> Edit</DropdownMenuItem> : null}
         {extraActions.filter((a) => !a.show || a.show(r)).map((a) => (
           <DropdownMenuItem key={a.label} onClick={() => a.onClick(r)}>{a.icon}{a.label}</DropdownMenuItem>
         ))}
@@ -253,8 +260,8 @@ export function DataTable<T>({
           </>
         ) : null}
         {toolbar}
-        {createLabel && form ? (
-          canCreate ? <Button size="sm" onClick={() => setEditing("new")}><Plus className="size-4" /> {createLabel}</Button>
+        {createLabel && (form || onCreateClick) ? (
+          canCreate ? <Button size="sm" onClick={() => (onCreateClick ? onCreateClick() : setEditing("new"))}><Plus className="size-4" /> {createLabel}</Button>
             : <Button size="sm" variant="outline" disabled title="Your role does not have Create permission"><Lock className="size-4" /> {createLabel}</Button>
         ) : null}
       </div>
@@ -576,7 +583,7 @@ function GstinFormInput({
 }
 
 /** Declarative form fields. The first field is required unless `required: false`; set `required` on others as needed. */
-export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; required?: boolean; readOnly?: boolean; disabled?: boolean; min?: number; step?: string | number }[] }) {
+export function FormGrid({ fields }: { fields: { label: string; value?: string | number | undefined; type?: string; wide?: boolean; options?: string[]; searchable?: boolean; required?: boolean; readOnly?: boolean; disabled?: boolean; min?: number; step?: string | number }[] }) {
   const gridRef = useRef<HTMLDivElement>(null);
 
   const handleGstinAutoFill = (remote: { legal_name?: string; trade_name?: string; address?: string; city?: string }) => {
@@ -609,10 +616,21 @@ export function FormGrid({ fields }: { fields: { label: string; value?: string |
               {req ? <span className="ml-0.5 text-destructive" aria-hidden>*</span> : null}
             </span>
             {f.options ? (
-              <Select name={f.label} defaultValue={f.value ? String(f.value) : (f.options[0] ?? "")} disabled={f.disabled ?? false}>
-                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                <SelectContent>{f.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
-              </Select>
+              (f.searchable ?? (f.options.length > 6 || /customer|supplier|vendor|product|item|bill|invoice|employee|staff|owner|assigned|account/i.test(f.label))) ? (
+                <SearchableSelect
+                  name={f.label}
+                  defaultValue={f.value ? String(f.value) : (f.options[0] ?? "")}
+                  disabled={f.disabled ?? false}
+                  placeholder={`Select ${f.label.toLowerCase()}...`}
+                  searchPlaceholder={`Search ${f.label.toLowerCase()}...`}
+                  options={Array.from(new Set(f.options)).map((o) => ({ value: o, label: o }))}
+                />
+              ) : (
+                <Select name={f.label} defaultValue={f.value ? String(f.value) : (f.options[0] ?? "")} disabled={f.disabled ?? false}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>{f.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
+                </Select>
+              )
             ) : isGstin ? (
               <GstinFormInput
                 name={f.label}

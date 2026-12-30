@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { activeEmps, attendance as seedAttendance, empById, leaveTypes, leaves as seedLeaves, type AttStatus, type Employee, type Leave } from "@/data/hr";
@@ -673,18 +674,19 @@ export function EmployeeAttendance() {
               className="h-9 w-40"
               aria-label="Select month"
             />
-            <Select value={emp} onValueChange={setEmp}>
-              <SelectTrigger className="h-9 w-60">
-                <SelectValue placeholder="Select employee" />
-              </SelectTrigger>
-              <SelectContent>
-                {employees.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>
-                    {e.name} ({e.id})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="w-60">
+              <SearchableSelect
+                value={emp}
+                onValueChange={setEmp}
+                placeholder="Select employee"
+                searchPlaceholder="Search employee name or code..."
+                options={employees.map((e) => ({
+                  value: e.id,
+                  label: `${e.name} (${e.id})`,
+                  keywords: [e.name, e.id].filter(Boolean),
+                }))}
+              />
+            </div>
           </div>
         }
       />

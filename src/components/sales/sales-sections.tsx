@@ -22,6 +22,8 @@ import { downloadAuthedFile, type PaperSize } from "@/lib/download";
 import { useNonGstMode } from "@/hooks/use-non-gst-mode";
 import { companyConfig as company } from "@/config/company";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { FiscalLockBanner, FiscalRecoveryDialog, parseFiscalLockError, useFiscalLockCheck } from "@/components/erp/FiscalLockGuard";
 import { Switch } from "@/components/ui/switch";
 import { AttachmentPanel, DocumentEditor, DocumentSheet, Field, inr2, printDocumentSheet, uploadSalesFiles } from "./shared";
 
@@ -205,6 +207,13 @@ export function SalesInvoices() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string; date: string; retry?: (() => Promise<void>) | undefined }>({
+    open: false,
+    message: "",
+    date: "",
+  });
+  const fiscalGuard = useFiscalLockCheck(fiscalRecovery.date || todayIso, !nonGstMode);
 
   const fetchInvoices = (p = page, q = searchQuery, status = statusFilter, size = pageSize) => {
     if (abortRef.current) {
@@ -312,6 +321,16 @@ export function SalesInvoices() {
           </>
         }
       />
+      {!nonGstMode ? (
+        <FiscalLockBanner
+          targetDate={todayIso}
+          closedFy={fiscalGuard.closedFy}
+          lockedPeriod={fiscalGuard.lockedPeriod}
+          canManageAccounting={fiscalGuard.canManageAccounting}
+          reopening={fiscalGuard.reopening}
+          onReopen={fiscalGuard.reopenAndUnlock}
+        />
+      ) : null}
       <DataTable<Invoice & { backendId?: number }>
         rows={rows}
         getId={(i) => i.id}
@@ -368,14 +387,28 @@ export function SalesInvoices() {
             show: (i) => i.status === "Draft",
             onClick: async (i) => {
               const targetId = i.backendId || i.id;
-              const tid = toast.loading(`Posting ${i.id} to Accounts...`);
-              try {
-                const res = await api.post<any>(`/sales/invoices/${targetId}/post-to-gl/`, {});
-                toast.success(res?.message || `${i.id} confirmed & posted to Journal Entries`, { id: tid });
-                fetchInvoices(page, searchQuery, statusFilter, pageSize);
-              } catch (err: any) {
-                toast.error(err?.message || "Failed to post invoice to Accounts", { id: tid });
-              }
+              const postInvoice = async () => {
+                const tid = toast.loading(`Posting ${i.id} to Accounts...`);
+                try {
+                  const res = await api.post<any>(`/sales/invoices/${targetId}/post-to-gl/`, {});
+                  toast.success(res?.message || `${i.id} confirmed & posted to Journal Entries`, { id: tid });
+                  fetchInvoices(page, searchQuery, statusFilter, pageSize);
+                } catch (err: any) {
+                  toast.dismiss(tid);
+                  const fiscal = parseFiscalLockError(err);
+                  if (fiscal.isFiscalError) {
+                    setFiscalRecovery({
+                      open: true,
+                      message: fiscal.message,
+                      date: i.iso || todayIso,
+                      retry: postInvoice,
+                    });
+                    return;
+                  }
+                  toast.error(err?.message || "Failed to post invoice to Accounts");
+                }
+              };
+              await postInvoice();
             },
           },
           {
@@ -404,15 +437,33 @@ export function SalesInvoices() {
         onSave={async (data, existing) => {
           if (!existing) return false;
           const targetId = existing.backendId || existing.id;
-          await api.patch(`/sales/invoices/${targetId}/`, {
-            ...(data["Due date"] ? { due_date: String(data["Due date"]) } : {}),
-            ...(data["Customer PO"] !== undefined ? { customer_po_ref: String(data["Customer PO"]) } : {}),
-            ...(data["Salesperson"] !== undefined ? { salesperson: String(data["Salesperson"]) } : {}),
-            ...(data["Status"] ? { status: String(data["Status"]) } : {}),
-          });
-          toast.success(`${existing.id} updated${data["Status"] !== "Draft" ? " & synced to Accounts" : ""}`);
-          fetchInvoices(page, searchQuery, statusFilter, pageSize);
-          return true;
+          const savePatch = async () => {
+            await api.patch(`/sales/invoices/${targetId}/`, {
+              ...(data["Due date"] ? { due_date: String(data["Due date"]) } : {}),
+              ...(data["Customer PO"] !== undefined ? { customer_po_ref: String(data["Customer PO"]) } : {}),
+              ...(data["Salesperson"] !== undefined ? { salesperson: String(data["Salesperson"]) } : {}),
+              ...(data["Status"] ? { status: String(data["Status"]) } : {}),
+            });
+            toast.success(`${existing.id} updated${data["Status"] !== "Draft" ? " & synced to Accounts" : ""}`);
+            fetchInvoices(page, searchQuery, statusFilter, pageSize);
+          };
+          try {
+            await savePatch();
+            return true;
+          } catch (err: any) {
+            const fiscal = parseFiscalLockError(err);
+            if (fiscal.isFiscalError) {
+              setFiscalRecovery({
+                open: true,
+                message: fiscal.message,
+                date: existing.iso || todayIso,
+                retry: savePatch,
+              });
+              toast.error(fiscal.message);
+              return false;
+            }
+            throw err;
+          }
         }}
         form={(i) => <FormGrid fields={[{ label: "Customer", value: i?.customer, wide: true, readOnly: true }, { label: "Due date", value: i?.due, type: "date" }, { label: "Customer PO", value: i?.po, required: false }, { label: "Salesperson", value: i?.salesperson, required: false }, { label: "Status", value: i?.status, options: ["Draft", "Pending", "Partial", "Paid"] }]} />}
         detail={(i) => (
@@ -455,6 +506,21 @@ export function SalesInvoices() {
             setPage(0);
             fetchInvoices(0, searchQuery, nextStatus, pageSize);
           },
+        }}
+      />
+      <FiscalRecoveryDialog
+        open={fiscalRecovery.open}
+        onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+        errorMessage={fiscalRecovery.message}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening}
+        onReopenAndRetry={async () => {
+          const ok = await fiscalGuard.reopenAndUnlock();
+          if (ok) {
+            const fn = fiscalRecovery.retry;
+            setFiscalRecovery((p) => ({ ...p, open: false }));
+            if (fn) await fn();
+          }
         }}
       />
     </>
@@ -527,15 +593,24 @@ export function NewInvoice() {
           !nonGstMode && quotesList.length > 0 ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-muted-foreground">Load Quotation:</span>
-              <Select value={selectedQuoteId || "none"} onValueChange={(v) => setSelectedQuoteId(v === "none" ? "" : v)}>
-                <SelectTrigger className="h-8 w-64 text-xs"><SelectValue placeholder="Blank invoice" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Blank invoice (no quotation)</SelectItem>
-                  {quotesList.map((q) => (
-                    <SelectItem key={q.id} value={String(q.id)}>{q.code} — {q.customer_name} ({q.status})</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="w-64">
+                <SearchableSelect
+                  value={selectedQuoteId || "none"}
+                  onValueChange={(v) => setSelectedQuoteId(v === "none" ? "" : v)}
+                  placeholder="Blank invoice"
+                  searchPlaceholder="Search quotation or customer..."
+                  className="h-8 text-xs"
+                  options={[
+                    { value: "none", label: "Blank invoice (no quotation)" },
+                    ...quotesList.map((q) => ({
+                      value: String(q.id),
+                      label: `${q.code} — ${q.customer_name}`,
+                      description: `Status: ${q.status}`,
+                      keywords: [q.code, q.customer_name, q.status].filter(Boolean),
+                    })),
+                  ]}
+                />
+              </div>
             </div>
           ) : null
         }
@@ -869,6 +944,12 @@ export function CustomerPayments() {
   const [customersList, setCustomersList] = useState<{ id: number; name: string }[]>([]);
   const [invoicesList, setInvoicesList] = useState<{ id: number; code: string; customer: number }[]>([]);
   const [bankList, setBankList] = useState<{ id: number; name: string }[]>([]);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string; payload?: Record<string, any> | undefined }>({
+    open: false,
+    message: "",
+  });
+  const fiscalGuard = useFiscalLockCheck(todayIso, true);
 
   const fetchPayments = () => {
     api.get<any>("/sales/payments/")
@@ -919,6 +1000,14 @@ export function CustomerPayments() {
   return (
     <>
       <SectionHeader title="Customer payments" description="Money received against sales invoices." actions={<ExportButtons exportEndpoint="/sales/payments/export/" filenamePrefix="customer_receipts" moduleName="Sales" />} />
+      <FiscalLockBanner
+        targetDate={todayIso}
+        closedFy={fiscalGuard.closedFy}
+        lockedPeriod={fiscalGuard.lockedPeriod}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening}
+        onReopen={fiscalGuard.reopenAndUnlock}
+      />
       <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard label="Received" value={inr(sum(rows.filter((p) => p.status === "Cleared"), (p) => p.amount))} tone="up" hint="Cleared" />
         <KpiCard label="Pending clearance" value={inr(sum(rows.filter((p) => p.status === "Pending"), (p) => p.amount))} />
@@ -983,18 +1072,30 @@ export function CustomerPayments() {
           const matchedInv = invoicesList.find((i) => i.code === data["Against invoice"]);
           const mode = data["Mode"] || "NEFT";
           const matchedBank = bankList.find((b) => b.name === data["Deposit bank"]);
-          await api.post("/sales/payments/", {
+          const payload = {
             customer: matchedCust?.id || 1,
             invoice: matchedInv?.id || null,
             bank_account: mode === "Cash" ? null : (matchedBank?.id ?? null),
             amount: amt,
             payment_mode: mode,
             reference_number: data["Reference / UTR"] || "",
-            payment_date: new Date().toISOString().slice(0, 10),
+            payment_date: todayIso,
             status: "Cleared",
-          });
-          toast.success("Payment recorded in database!");
-          fetchPayments();
+          };
+          try {
+            await api.post("/sales/payments/", payload);
+            toast.success("Payment recorded in database!");
+            fetchPayments();
+            return true;
+          } catch (err: any) {
+            const fiscal = parseFiscalLockError(err);
+            if (fiscal.isFiscalError) {
+              setFiscalRecovery({ open: true, message: fiscal.message, payload });
+              toast.error(fiscal.message);
+              return false;
+            }
+            throw err;
+          }
         }}
         form={(p) => (
           <FormGrid fields={[
@@ -1017,6 +1118,26 @@ export function CustomerPayments() {
           { key: "amt", header: "Amount", align: "right", sort: (p) => p.amount, render: (p) => <span className="font-medium">{inr(p.amount)}</span> },
           { key: "status", header: "Status", render: (p) => <StatusBadge status={p.status} /> },
         ]}
+      />
+      <FiscalRecoveryDialog
+        open={fiscalRecovery.open}
+        onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+        errorMessage={fiscalRecovery.message}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening}
+        onReopenAndRetry={async () => {
+          const ok = await fiscalGuard.reopenAndUnlock();
+          if (ok && fiscalRecovery.payload) {
+            try {
+              await api.post("/sales/payments/", fiscalRecovery.payload);
+              toast.success("Payment recorded in database!");
+              setFiscalRecovery({ open: false, message: "" });
+              fetchPayments();
+            } catch (retryErr: any) {
+              toast.error(retryErr?.message || "Failed to record payment");
+            }
+          }
+        }}
       />
     </>
   );
@@ -1452,6 +1573,13 @@ export function InvoiceDetail({ id }: { id: string }) {
   const [showPrevBalance, setShowPrevBalance] = useState<boolean>(true);
   const [bizSettings, setBizSettings] = useState<Record<string, any>>({});
   const [printSettings, setPrintSettings] = useState<Record<string, any>>({});
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [fiscalRecovery, setFiscalRecovery] = useState<{ open: boolean; message: string; date: string; retry?: (() => Promise<void>) | undefined }>({
+    open: false,
+    message: "",
+    date: "",
+  });
+  const fiscalGuard = useFiscalLockCheck(fiscalRecovery.date || inv?.invoice_date || todayIso, Boolean(inv) && !inv?.is_non_gst);
 
   const loadInvoiceAttachments = (invoiceObj: any) => {
     Promise.all([
@@ -1546,25 +1674,35 @@ export function InvoiceDetail({ id }: { id: string }) {
       toast.error("Please enter a valid payment amount");
       return;
     }
-    try {
-      setSubmitting(true);
-      await api.post("/sales/payments/", {
-        customer: inv.customer,
-        invoice: inv.id,
-        amount: amt,
-        payment_mode: payMode,
-        reference_number: payRef,
-        payment_date: new Date().toISOString().slice(0, 10),
-        status: "Cleared",
-      });
-      toast.success("Payment recorded successfully!");
-      setRecordOpen(false);
-      loadInvoice();
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to record payment");
-    } finally {
-      setSubmitting(false);
-    }
+    const payload = {
+      customer: inv.customer,
+      invoice: inv.id,
+      amount: amt,
+      payment_mode: payMode,
+      reference_number: payRef,
+      payment_date: todayIso,
+      status: "Cleared",
+    };
+    const submitPay = async () => {
+      try {
+        setSubmitting(true);
+        await api.post("/sales/payments/", payload);
+        toast.success("Payment recorded successfully!");
+        setRecordOpen(false);
+        loadInvoice();
+      } catch (err: any) {
+        const fiscal = parseFiscalLockError(err);
+        if (fiscal.isFiscalError) {
+          setFiscalRecovery({ open: true, message: fiscal.message, date: todayIso, retry: submitPay });
+          toast.error(fiscal.message);
+          return;
+        }
+        toast.error(err?.message || "Failed to record payment");
+      } finally {
+        setSubmitting(false);
+      }
+    };
+    await submitPay();
   };
 
   if (loading) {
@@ -1606,14 +1744,28 @@ export function InvoiceDetail({ id }: { id: string }) {
             <Button
               size="sm"
               onClick={async () => {
-                const tid = toast.loading(`Confirming & posting ${inv.code} to Accounts...`);
-                try {
-                  const res = await api.post<any>(`/sales/invoices/${inv.id}/post-to-gl/`, {});
-                  toast.success(res?.message || `${inv.code} confirmed & posted to Journal Entries`, { id: tid });
-                  loadInvoice();
-                } catch (err: any) {
-                  toast.error(err?.message || "Failed to post invoice to Accounts", { id: tid });
-                }
+                const postAction = async () => {
+                  const tid = toast.loading(`Confirming & posting ${inv.code} to Accounts...`);
+                  try {
+                    const res = await api.post<any>(`/sales/invoices/${inv.id}/post-to-gl/`, {});
+                    toast.success(res?.message || `${inv.code} confirmed & posted to Journal Entries`, { id: tid });
+                    loadInvoice();
+                  } catch (err: any) {
+                    toast.dismiss(tid);
+                    const fiscal = parseFiscalLockError(err);
+                    if (fiscal.isFiscalError) {
+                      setFiscalRecovery({
+                        open: true,
+                        message: fiscal.message,
+                        date: inv.invoice_date || todayIso,
+                        retry: postAction,
+                      });
+                      return;
+                    }
+                    toast.error(err?.message || "Failed to post invoice to Accounts");
+                  }
+                };
+                await postAction();
               }}
             >
               Confirm &amp; Post to Accounts
@@ -1864,6 +2016,22 @@ export function InvoiceDetail({ id }: { id: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <FiscalRecoveryDialog
+        open={fiscalRecovery.open}
+        onOpenChange={(o) => setFiscalRecovery((p) => ({ ...p, open: o }))}
+        errorMessage={fiscalRecovery.message}
+        canManageAccounting={fiscalGuard.canManageAccounting}
+        reopening={fiscalGuard.reopening || submitting}
+        onReopenAndRetry={async () => {
+          const ok = await fiscalGuard.reopenAndUnlock();
+          if (ok) {
+            const fn = fiscalRecovery.retry;
+            setFiscalRecovery((p) => ({ ...p, open: false }));
+            if (fn) await fn();
+          }
+        }}
+      />
     </>
   );
 }

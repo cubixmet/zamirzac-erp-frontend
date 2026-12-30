@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, CalendarClock, Download, LayoutGrid, List, Mail, MessageCircle, Phone, Plus, Search, StickyNote } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, PaginatedResponse, resolveMediaUrl } from "@/lib/api";
+import { api, ApiError, getStoredUser, PaginatedResponse, resolveMediaUrl } from "@/lib/api";
+import { useLiveEmployees } from "@/components/hr/attendance-sections";
 import { downloadAuthedFile } from "@/lib/download";
 import { cn } from "@/lib/utils";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
@@ -33,6 +34,39 @@ const initials = (n: string) => n.replace(/^(Dr\.|Fr\.|Sr\.|Prof\.|Govt\.)\s*/, 
 
 function CustomerLink({ c }: { c: Pick<Customer, "id" | "name"> }) {
   return <Link to="/crm/customer/$id" params={{ id: c.id }} className="font-medium hover:text-accent">{c.name}</Link>;
+}
+
+function mapFollowUpRow(f: any): FollowUp & { scheduledTime?: string; quotationCode?: string; contactPhone?: string; isOverdue?: boolean } {
+  const scheduledTime = f.scheduled_time ? String(f.scheduled_time).slice(0, 5) : "";
+  const iso = f.iso || f.scheduled_date || "";
+  let status = (f.status || "Scheduled") as FollowUp["status"];
+  let isOverdue = Boolean(f.is_overdue) || status === "Overdue";
+  if (!isOverdue && status === "Scheduled" && iso) {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    if (iso < todayIso || (iso === todayIso && (!scheduledTime || scheduledTime <= nowHHMM))) {
+      isOverdue = true;
+    }
+  }
+  if (isOverdue && status === "Scheduled") {
+    status = "Overdue";
+  }
+  return {
+    id: f.code || f.id,
+    customer: f.customer,
+    contact: f.contact || "—",
+    contactPhone: f.contact_phone || "",
+    date: scheduledTime ? `${f.date || f.scheduled_date} · ${scheduledTime}` : (f.date || f.scheduled_date),
+    iso,
+    scheduledTime,
+    quotationCode: f.quotation_code || "",
+    type: (f.type || f.follow_up_type || "Call") as FollowUp["type"],
+    assigned: f.assigned || "Sales Team",
+    notes: f.notes || "",
+    status,
+    isOverdue,
+  };
 }
 
 export function CrmDashboard() {
@@ -67,17 +101,7 @@ export function CrmDashboard() {
       }
       if (fuRes) {
         const list = Array.isArray(fuRes) ? fuRes : (fuRes?.results ?? []);
-        setLiveFollowUps(list.map((f: any) => ({
-          id: f.code || f.id,
-          customer: f.customer,
-          contact: f.contact || "—",
-          date: f.date || f.scheduled_date,
-          iso: f.iso || f.scheduled_date,
-          type: (f.type || f.follow_up_type || "Call") as FollowUp["type"],
-          assigned: f.assigned || "Sales Team",
-          notes: f.notes || "",
-          status: (f.status || "Scheduled") as FollowUp["status"],
-        })));
+        setLiveFollowUps(list.map(mapFollowUpRow));
       }
       if (custRes) {
         const list = Array.isArray(custRes) ? custRes : (custRes?.results ?? []);
@@ -410,6 +434,20 @@ export function Customers() {
   );
 }
 
+function useStaffOptions() {
+  const { employees: liveEmployees } = useLiveEmployees();
+  return useMemo(() => {
+    const set = new Set<string>();
+    const me = getStoredUser()?.name?.trim();
+    if (me) set.add(me);
+    liveEmployees.forEach((e) => {
+      if (e.name && e.status !== "Resigned") set.add(e.name);
+    });
+    set.add("Sales Team");
+    return Array.from(set);
+  }, [liveEmployees]);
+}
+
 export function Leads() {
   const [items, setItems] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
@@ -418,6 +456,7 @@ export function Leads() {
   const [converting, setConverting] = useState(false);
   const [q, setQ] = useState("");
   const nav = useNavigate();
+  const staffOptions = useStaffOptions();
 
   const fetchLeads = () => {
     setLoading(true);
@@ -471,7 +510,7 @@ export function Leads() {
     const type = String(fd.get("Type") || "School").trim();
     const value = Number(fd.get("Expected value (₹)")) || 0;
     const stage = String(fd.get("Stage") || "New").trim();
-    const owner = String(fd.get("Owner") || staff[0]).trim();
+    const owner = String(fd.get("Owner") || staffOptions[0] || "Sales Team").trim();
     const source = String(fd.get("Source") || "Phone enquiry").trim();
 
     if (!org) {
@@ -535,7 +574,7 @@ export function Leads() {
   return (
     <>
       <SectionHeader title="Leads" description="Sales pipeline from first enquiry to conversion. Use the menu on a card to move it between stages."
-        actions={<Button size="sm" onClick={() => setOpen({ id: "new", name: "", org: "", type: "School", phone: "", city: "", value: 0, stage: "New", owner: staff[0] ?? "Sales Team", source: "Phone enquiry", created: new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) })}><Plus className="size-4" /> New lead</Button>} />
+        actions={<Button size="sm" onClick={() => setOpen({ id: "new", name: "", org: "", type: "School", phone: "", city: "", value: 0, stage: "New", owner: staffOptions[0] ?? "Sales Team", source: "Phone enquiry", created: new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) })}><Plus className="size-4" /> New lead</Button>} />
       <div className="relative max-w-sm"><Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search leads" className="h-9 pl-8" /></div>
       <div className="flex gap-3 overflow-x-auto pb-3">
         {leadStages.map((s) => {
@@ -578,7 +617,7 @@ export function Leads() {
                 { label: "Type", value: open.type, options: [...types] },
                 { label: "Expected value (₹)", value: open.value, type: "number" },
                 { label: "Stage", value: open.stage, options: [...leadStages] },
-                { label: "Owner", value: open.owner, options: staff },
+                { label: "Owner", value: open.owner || staffOptions[0] || "Sales Team", options: staffOptions },
                 { label: "Source", value: open.source },
               ]} />
               <div className="flex flex-col gap-2 pt-2">
@@ -622,27 +661,14 @@ export function Leads() {
 export function FollowUps() {
   const [rows, setRows] = useState<FollowUp[]>([]);
   const [loading, setLoading] = useState(true);
+  const staffOptions = useStaffOptions();
 
   const fetchFollowUps = () => {
     setLoading(true);
     api.get<any>("/sales/follow-ups/")
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.results ?? []);
-        const mapped: (FollowUp & { scheduledTime?: string; quotationCode?: string; contactPhone?: string })[] = list.map((f: any) => ({
-          id: f.code || f.id,
-          customer: f.customer,
-          contact: f.contact || "—",
-          contactPhone: f.contact_phone || "",
-          date: f.scheduled_time ? `${f.date || f.scheduled_date} · ${String(f.scheduled_time).slice(0, 5)}` : (f.date || f.scheduled_date),
-          iso: f.iso || f.scheduled_date,
-          scheduledTime: f.scheduled_time ? String(f.scheduled_time).slice(0, 5) : "",
-          quotationCode: f.quotation_code || "",
-          type: (f.type || f.follow_up_type || "Call") as FollowUp["type"],
-          assigned: f.assigned || "Sales Team",
-          notes: f.notes || "",
-          status: (f.status || "Scheduled") as FollowUp["status"],
-        }));
-        setRows(mapped);
+        setRows(list.map(mapFollowUpRow));
       })
       .catch((err) => {
         console.error("Backend follow-ups fetch error:", err);
@@ -689,7 +715,7 @@ export function FollowUps() {
       scheduled_date: data["Date"] || new Date().toISOString().split("T")[0],
       scheduled_time: data["Time (optional)"] ? `${data["Time (optional)"]}:00` : null,
       follow_up_type: data["Type"] || "Call",
-      assigned: data["Assigned to"] || staff[0] || "Sales Team",
+      assigned: data["Assigned to"] || staffOptions[0] || "Sales Team",
       notes: String(data["Notes"] || "").trim(),
       status: data["Status"] || "Scheduled",
     };
@@ -756,7 +782,7 @@ export function FollowUps() {
           { label: "Date", value: f?.iso ?? new Date().toISOString().split("T")[0], type: "date" },
           { label: "Time (optional)", value: f?.scheduledTime ?? "", type: "time", required: false },
           { label: "Type", value: f?.type ?? "Meeting", options: ["Call", "Visit", "WhatsApp", "Email", "Meeting"] },
-          { label: "Assigned to", value: f?.assigned, options: staff.length ? staff : ["Sales Team"] },
+          { label: "Assigned to", value: f?.assigned || staffOptions[0] || "Sales Team", options: staffOptions },
           { label: "Notes", value: f?.notes, wide: true },
           { label: "Status", value: f?.status ?? "Scheduled", options: ["Scheduled", "Completed", "Cancelled"] },
         ]} />}
@@ -768,7 +794,7 @@ export function FollowUps() {
           { key: "type", header: "Type", render: (f) => f.type },
           { key: "ass", header: "Assigned", className: "hidden md:table-cell", render: (f) => <M>{f.assigned}</M> },
           { key: "notes", header: "Notes", className: "hidden xl:table-cell", render: (f) => <span className="block max-w-56 truncate text-muted-foreground">{f.notes}</span> },
-          { key: "status", header: "Status", render: (f) => <StatusBadge status={f.status === "Scheduled" ? "info" : f.status === "Cancelled" ? "Void" : f.status} label={f.status} /> },
+          { key: "status", header: "Status", render: (f) => <StatusBadge status={f.status === "Scheduled" ? "info" : f.status === "Overdue" ? "overdue" : f.status === "Cancelled" ? "Void" : f.status} label={f.status} /> },
         ]} />
     </>
   );

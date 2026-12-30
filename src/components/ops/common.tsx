@@ -3,7 +3,7 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr2 } from "@/components/sales/shared";
 import { pTotals, type Item, type PLine } from "@/data/ops";
@@ -67,10 +67,19 @@ export function LineEditor({ lines, onChange, catalog, readOnly, hidePricing }: 
             return (
               <TableRow key={i}>
                 <TableCell>{readOnly ? <span className="text-sm">{item?.name ?? l.code}</span> : (
-                  <Select value={l.code} onValueChange={(v) => { const c = catalog.find((x) => x.code === v)!; upd(i, { code: v, rate: hidePricing ? 0 : c.purchase, tax: c.tax }); }}>
-                    <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-                    <SelectContent>{catalog.map((c) => <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>)}</SelectContent>
-                  </Select>)}
+                  <SearchableSelect
+                    value={l.code}
+                    onValueChange={(v) => { const c = catalog.find((x) => x.code === v)!; upd(i, { code: v, rate: hidePricing ? 0 : c.purchase, tax: c.tax }); }}
+                    placeholder="Select product"
+                    searchPlaceholder="Search product name, alias, SKU..."
+                    className="h-8"
+                    options={catalog.map((c) => ({
+                      value: c.code,
+                      label: c.name,
+                      description: [c.code, c.aliases].filter(Boolean).join(" · "),
+                      keywords: [c.code, c.aliases || "", c.hsnCode || ""].filter(Boolean),
+                    }))}
+                  />)}
                 </TableCell>
                 {fields.map((f, n) => (
                   <Fragment key={f}>

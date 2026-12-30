@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -49,6 +50,7 @@ function mapApiItem(i: any): LiveMfgItem {
     backendId: i.id,
     code: i.code,
     name: i.name,
+    aliases: i.aliases || "",
     type: (i.item_type || "Raw Material") as Item["type"],
     category: i.category_name || "General",
     unit: i.uom_code || "Nos",
@@ -623,10 +625,18 @@ function BomEditor({ bom, materials, finished, onClose, onSave }: { bom: LiveBom
         <div className="grid gap-3 sm:grid-cols-5">
           <div className="sm:col-span-2">
             <Field label="Finished product" required>
-              <Select value={b.product} onValueChange={(v) => setB({ ...b, product: v })}>
-                <SelectTrigger><SelectValue placeholder="Select finished good" /></SelectTrigger>
-                <SelectContent>{finished.map((f) => <SelectItem key={f.code} value={f.code}>{f.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect
+                value={b.product}
+                onValueChange={(v) => setB({ ...b, product: v })}
+                placeholder="Select finished good"
+                searchPlaceholder="Search finished product, alias, SKU..."
+                options={finished.map((f) => ({
+                  value: f.code,
+                  label: f.name,
+                  description: [f.code, f.aliases].filter(Boolean).join(" · "),
+                  keywords: [f.code, f.aliases || ""].filter(Boolean),
+                }))}
+              />
             </Field>
           </div>
           <Field label="Version" required>
@@ -672,10 +682,19 @@ function BomEditor({ bom, materials, finished, onClose, onSave }: { bom: LiveBom
               {b.lines.map((l, i) => (
                 <TableRow key={i}>
                   <TableCell>
-                    <Select value={l.code} onValueChange={(v) => upd(i, { code: v })}>
-                      <SelectTrigger className="h-8"><SelectValue placeholder="Choose component" /></SelectTrigger>
-                      <SelectContent>{opts.map((m) => <SelectItem key={m.code} value={m.code}>{m.name}</SelectItem>)}</SelectContent>
-                    </Select>
+                    <SearchableSelect
+                      value={l.code}
+                      onValueChange={(v) => upd(i, { code: v })}
+                      placeholder="Choose component"
+                      searchPlaceholder="Search material name, alias, SKU..."
+                      className="h-8"
+                      options={opts.map((m) => ({
+                        value: m.code,
+                        label: m.name,
+                        description: [m.code, m.aliases].filter(Boolean).join(" · "),
+                        keywords: [m.code, m.aliases || ""].filter(Boolean),
+                      }))}
+                    />
                   </TableCell>
                   <TableCell><Input type="number" min={0.001} step="0.001" value={l.qty} onChange={(e) => upd(i, { qty: Number(e.target.value) })} className="h-8 text-right" /></TableCell>
                   <TableCell className="text-muted-foreground">{materials.find((m) => m.code === l.code)?.unit}</TableCell>
@@ -968,10 +987,18 @@ export function NewProductionOrder() {
         <Panel title="Order" className="xl:col-span-2">
           <div className="grid gap-4">
             <Field label="Finished product" required>
-              <Select value={product} onValueChange={setProduct}>
-                <SelectTrigger><SelectValue placeholder="Select finished good" /></SelectTrigger>
-                <SelectContent>{finishedOptions.map((f) => <SelectItem key={f.code} value={f.code}>{f.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect
+                value={product}
+                onValueChange={setProduct}
+                placeholder="Select finished good"
+                searchPlaceholder="Search finished product, alias, SKU..."
+                options={finishedOptions.map((f) => ({
+                  value: f.code,
+                  label: f.name,
+                  description: [f.code, f.aliases].filter(Boolean).join(" · "),
+                  keywords: [f.code, f.aliases || ""].filter(Boolean),
+                }))}
+              />
             </Field>
             {productBoms.length > 0 && (
               <Field label="BOM Version">
@@ -997,16 +1024,17 @@ export function NewProductionOrder() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Assigned to">
-                <Select value={assignedId} onValueChange={setAssignedId}>
-                  <SelectTrigger><SelectValue placeholder="Select assignee" /></SelectTrigger>
-                  <SelectContent>
-                    {userOptions.map((u) => (
-                      <SelectItem key={u.id} value={String(u.id)}>
-                        {u.name}{u.department ? ` (${u.department})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  value={assignedId}
+                  onValueChange={setAssignedId}
+                  placeholder="Select assignee"
+                  searchPlaceholder="Search staff member or dept..."
+                  options={userOptions.map((u) => ({
+                    value: String(u.id),
+                    label: `${u.name}${u.department ? ` (${u.department})` : ""}`,
+                    keywords: [u.name, u.department || ""].filter(Boolean),
+                  }))}
+                />
               </Field>
               {branches.length > 0 && (
                 <Field label="Branch / Unit">
@@ -1023,7 +1051,7 @@ export function NewProductionOrder() {
             </div>
             {salesOrders.length > 0 && (
               <Field label="Link Sales Order (optional)">
-                <Select
+                <SearchableSelect
                   value={salesOrderId}
                   onValueChange={(val) => {
                     setSalesOrderId(val);
@@ -1035,17 +1063,17 @@ export function NewProductionOrder() {
                       }
                     }
                   }}
-                >
-                  <SelectTrigger><SelectValue placeholder="Standalone / Stock run" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Standalone / Stock run</SelectItem>
-                    {salesOrders.map((s) => (
-                      <SelectItem key={s.id} value={String(s.id)}>
-                        {s.code} · {s.customer_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Standalone / Stock run"
+                  searchPlaceholder="Search sales order code or customer..."
+                  options={[
+                    { value: "none", label: "Standalone / Stock run" },
+                    ...salesOrders.map((s) => ({
+                      value: String(s.id),
+                      label: `${s.code} · ${s.customer_name}`,
+                      keywords: [s.code, s.customer_name].filter(Boolean),
+                    })),
+                  ]}
+                />
               </Field>
             )}
             <Field label="Purpose / Order Ref">
