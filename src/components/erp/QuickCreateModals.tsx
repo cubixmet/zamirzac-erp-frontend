@@ -41,6 +41,7 @@ export function QuickCreateCustomerDialog({
   const [address, setAddress] = useState("");
   const [gstin, setGstin] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -65,6 +66,7 @@ export function QuickCreateCustomerDialog({
     setAddress("");
     setGstin("");
     setCreditLimit("");
+    setWhatsappOptIn(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -90,6 +92,7 @@ export function QuickCreateCustomerDialog({
         email: email.trim(),
         address: address.trim(),
         credit_limit: String(Number(creditLimit) || 0),
+        whatsapp_opt_in: whatsappOptIn,
       };
       if (cleanGstin) payload["gstin"] = cleanGstin;
       const created = await api.post<any>("/parties/customers/", payload);
@@ -163,6 +166,10 @@ export function QuickCreateCustomerDialog({
             <label className="grid gap-1 text-sm">
               <span className="text-xs font-medium text-foreground/80">Credit limit (₹)</span>
               <Input type="number" min={0} value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} className="h-9" />
+            </label>
+            <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={whatsappOptIn} onChange={(e) => setWhatsappOptIn(e.target.checked)} className="size-4" />
+              Customer agreed to WhatsApp updates on this phone number
             </label>
           </div>
           <DialogFooter>

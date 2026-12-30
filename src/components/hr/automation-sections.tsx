@@ -1,3 +1,4 @@
+import { WhatsAppStatusPanel } from "@/components/hr/WhatsAppStatusPanel";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarDays, Cake, Mail, MessageCircle, Pause, Play, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -222,6 +223,7 @@ function ChannelLog({ channel }: { channel: Channel }) {
         actions={canCreateAuto ? <Button size="sm" onClick={() => setCompose(true)}><Send className="size-4" /> New message</Button> : null}
       />
       <div className="grid gap-3 sm:grid-cols-4">{(["Scheduled", channel === "Email" ? "Sent" : "Delivered", "Failed", "Cancelled"] as const).map((s) => <KpiCard key={s} label={s} value={String(rows.filter((m) => m.status === s || (s === "Delivered" && m.status === "Sent")).length)} />)}</div>
+      {channel === "WhatsApp" ? <WhatsAppStatusPanel /> : null}
       <MessageTable rows={rows} onReload={loadMessages} />
       <Dialog open={compose} onOpenChange={setCompose}>
         <DialogContent className="max-w-2xl">

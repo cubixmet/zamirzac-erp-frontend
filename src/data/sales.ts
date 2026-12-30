@@ -8,7 +8,7 @@ export type Customer = {
   id: string; name: string; type: CustomerType; contact: string; phone: string; email: string;
   city: string; district: string; address: string; gstin: string | null; group: string;
   creditLimit: number; totalSales: number; paid: number; outstanding: number;
-  lastTxn: string; since: string; status: "Active" | "Inactive"; owner: string;
+  lastTxn: string; since: string; status: "Active" | "Inactive"; owner: string; whatsappOptIn?: boolean;
 };
 export const customers: Customer[] = [];
 

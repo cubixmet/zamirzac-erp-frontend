@@ -816,6 +816,17 @@ export interface CommunicationStats {
   chart: { d: string; WhatsApp: number; Email: number }[];
 }
 
+export interface WhatsAppStatus {
+  connected: boolean;
+  paused: boolean;
+  paused_until: string | null;
+  reason: string;
+  daily_limit: number;
+  sent_last_24h: number;
+  customers_agreed: number;
+  templates: { name: string; meta_status: string }[];
+}
+
 export interface BackendMessage {
   id: number;
   code: string;

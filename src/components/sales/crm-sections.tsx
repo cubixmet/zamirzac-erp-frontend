@@ -154,6 +154,11 @@ export function CrmDashboard() {
   );
 }
 
+const WHATSAPP_AGREED = "Customer agreed to WhatsApp updates";
+const WHATSAPP_NOT_AGREED = "Not agreed (nothing is sent)";
+
+const filled = (v?: string) => (v === "—" ? "" : v); // the list shows "—" for empty values
+
 function customerForm(c: Customer | null, groupOptions: string[] = []) {
   const mergedGroups = Array.from(
     new Set([
@@ -163,8 +168,9 @@ function customerForm(c: Customer | null, groupOptions: string[] = []) {
   );
   return <FormGrid fields={[
     { label: "Customer name", value: c?.name, wide: true }, { label: "Type", value: c?.type, options: [...types] }, { label: "Group", value: c?.group, options: mergedGroups },
-    { label: "Contact person", value: c?.contact }, { label: "Phone", value: c?.phone }, { label: "Email", value: c?.email, type: "email", wide: true },
+    { label: "Contact person", value: c?.contact }, { label: "Phone", value: filled(c?.phone) }, { label: "Email", value: filled(c?.email), type: "email", wide: true },
     { label: "Address", value: c?.address, wide: true }, { label: "GSTIN", value: c?.gstin ?? "" }, { label: "Credit limit (₹)", value: c?.creditLimit, type: "number" },
+    { label: "WhatsApp updates", value: c?.whatsappOptIn ? WHATSAPP_AGREED : WHATSAPP_NOT_AGREED, options: [WHATSAPP_NOT_AGREED, WHATSAPP_AGREED], wide: true },
   ]} />;
 }
 
@@ -220,6 +226,7 @@ export function Customers() {
           gstin: c.gstin || null,
           group: c.customer_group || "General",
           creditLimit: Number(c.credit_limit) || 0,
+          whatsappOptIn: Boolean(c.whatsapp_opt_in),
           totalSales: 0,
           paid: 0,
           outstanding: 0,
@@ -269,23 +276,30 @@ export function Customers() {
         contact_person: string;
         phone: string;
         email: string;
-        address: string;
+        address?: string;
         credit_limit: string;
         gstin?: string;
+        whatsapp_opt_in?: boolean;
       }
+      // The list shows "—" for empty values; that must not be saved
+      const text = (label: string) => String(data[label] || "").trim().replace(/^—$/, "");
       const payload: CustomerPayload = {
         name: String(data["Customer name"] || "").trim(),
         customer_type: data["Type"] || "Business",
         customer_group: data["Group"] || "General",
-        contact_person: String(data["Contact person"] || "").trim(),
-        phone: String(data["Phone"] || "").trim(),
-        email: String(data["Email"] || "").trim(),
-        address: String(data["Address"] || "").trim(),
+        contact_person: text("Contact person"),
+        phone: text("Phone"),
+        email: text("Email"),
         credit_limit: String(Number(data["Credit limit (₹)"]) || 0),
       };
+      // The list fills in an address from city and state, so send it only when it was edited
+      if (text("Address") !== (row?.address ?? "")) payload.address = text("Address");
       if (gstinVal) {
         payload.gstin = gstinVal;
       }
+      // Sent only when changed: a new phone number must not inherit the old number's consent
+      const agreed = data["WhatsApp updates"] === WHATSAPP_AGREED;
+      if (agreed !== Boolean(row?.whatsappOptIn)) payload.whatsapp_opt_in = agreed;
 
       if (row?.backendId) {
         await api.patch(`/parties/customers/${row.backendId}/`, payload);
@@ -1174,6 +1188,7 @@ export function CustomerDetail({ id }: { id: string }) {
             gstin: raw.gstin || null,
             group: raw.customer_group || "General",
             creditLimit: Number(raw.credit_limit) || 0,
+            whatsappOptIn: Boolean(raw.whatsapp_opt_in),
             totalSales: 0,
             paid: 0,
             outstanding: 0,
@@ -1347,7 +1362,7 @@ export function CustomerDetail({ id }: { id: string }) {
         </TabsList>
         <TabsContent value="overview" className="mt-4 grid gap-4 xl:grid-cols-3">
           <Panel title="Customer information"><DetailGrid items={[["Customer ID", c.id], ["Type", c.type], ["Group", c.group], ["Account owner", c.owner], ["Since", c.since], ["Last transaction", c.lastTxn]]} /></Panel>
-          <Panel title="Contact & address"><DetailGrid items={[["Contact person", c.contact], ["Phone", c.phone], ["Email", c.email], ["City", c.city], ["Address", c.address], ["District", c.district]]} /></Panel>
+          <Panel title="Contact & address"><DetailGrid items={[["Contact person", c.contact], ["Phone", c.phone], ["WhatsApp updates", c.whatsappOptIn ? "Agreed" : "Not agreed"], ["Email", c.email], ["City", c.city], ["Address", c.address], ["District", c.district]]} /></Panel>
           <Panel title="GST details"><DetailGrid items={[["GSTIN", c.gstin ?? "Unregistered"], ["Registration", c.gstin ? "Regular" : "B2C"], ["State", c.gstin?.startsWith("33") ? "Tamil Nadu (33)" : "Kerala (32)"], ["Supply type", c.gstin?.startsWith("33") ? "Interstate (IGST)" : "Intra-state (CGST+SGST)"]]} /></Panel>
           <Panel title="Stored Reserve Stock Boxes" className="xl:col-span-3" actions={<Link to="/inventory/$section" params={{ section: "reserve-stock" }} className="text-xs font-medium text-accent hover:underline">Manage all boxes</Link>}>
             {custReserves.length === 0 ? (

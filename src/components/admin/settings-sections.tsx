@@ -1,3 +1,4 @@
+import { WhatsAppStatusPanel } from "@/components/hr/WhatsAppStatusPanel";
 import { useState, useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2, Cpu, KeyRound, Lock, Plug, Printer, QrCode, RefreshCw, ShieldAlert, ShieldCheck, Unplug, Upload, Usb, Loader2, Plus, X } from "lucide-react";
@@ -1048,12 +1049,12 @@ export function CommunicationSettings() {
             </Button>
           </div>
         </Panel>
-        <Panel title="WhatsApp Business" actions={<StatusBadge status="draft" label="Connected" />}>
+        <Panel title="WhatsApp Business">
           <div className="grid gap-4">
+            <WhatsAppStatusPanel />
             <T label="Business number" value={form.whatsapp_number} onChange={(v) => setForm({ ...form, whatsapp_number: v })} />
             <T label="Display name" value={form.whatsapp_display_name} onChange={(v) => setForm({ ...form, whatsapp_display_name: v })} />
             <T label="Provider / API" value={form.whatsapp_provider} onChange={(v) => setForm({ ...form, whatsapp_provider: v })} placeholder="WhatsApp Cloud API" />
-            <Placeholder>Connection via WhatsApp Cloud API provider configured.</Placeholder>
             <Button size="sm" variant="outline" onClick={handleTestWhatsApp} disabled={testingWhatsApp}>
               {testingWhatsApp ? "Sending test…" : "Send test message"}
             </Button>
