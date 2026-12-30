@@ -1984,7 +1984,7 @@ export function PrintSettings() {
                     </div>
                     <div className="mb-2 grid grid-cols-3 gap-2 text-[9.5px]">
                       <div>
-                        <div className="font-bold mb-0.5" style={{ color: accent }}>Invoice No.: INV-DEC-2026-0001</div>
+                        <div className="font-bold mb-0.5" style={{ color: accent }}>Invoice No.: INV-DEC26-0001</div>
                         <div>Invoice date: 27-12-2026</div>
                         <div>Place of supply: 32-Kerala</div>
                       </div>
@@ -2030,7 +2030,7 @@ export function PrintSettings() {
                       </div>
                       <div className="text-right">
                         <div className="font-bold">Invoice Details</div>
-                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Invoice No.: <b>INV-DEC26-0001</b></div>
                         <div>Date: 27-12-2026 · POS: 32-Kerala</div>
                       </div>
                     </div>
@@ -2055,7 +2055,7 @@ export function PrintSettings() {
                         </div>
                       </div>
                       <div className="col-span-4 border-l border-slate-300 pl-2 text-[9.5px]">
-                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Invoice No.: <b>INV-DEC26-0001</b></div>
                         <div>Date: 27-12-2026</div>
                         <div>POS: 32-Kerala</div>
                       </div>
@@ -2105,7 +2105,7 @@ export function PrintSettings() {
                       </div>
                       <div className="p-2">
                         <div className="font-bold mb-0.5">Invoice Details:</div>
-                        <div>Invoice No.: <b>INV-DEC-2026-0001</b></div>
+                        <div>Invoice No.: <b>INV-DEC26-0001</b></div>
                         <div>Date: 27-12-2026 · Place of Supply: 32-Kerala</div>
                         {cfg.show_transport_details ? <div>Dispatch: By Hand · Carrier: BlueDart</div> : null}
                       </div>
@@ -2394,7 +2394,7 @@ export function PrintSettings() {
                 <div className="my-1.5 border-t border-dashed border-slate-400" />
                 <div className="text-center font-bold">{sampleTitle.toUpperCase()}</div>
                 <div>Bill To: Classic Enterprises</div>
-                <div className="flex justify-between"><span>No: INV-DEC-2026-0001</span><span>27/12/2026</span></div>
+                <div className="flex justify-between"><span>No: INV-DEC26-0001</span><span>27/12/2026</span></div>
                 <div className="my-1.5 border-t border-dashed border-slate-400" />
                 <div className="flex justify-between font-bold border-b border-dotted border-slate-300 pb-0.5">
                   <span>Item</span><span>Qty</span><span>Amt</span>
