@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ShieldCheck, Landmark, LineChart } from "lucide-react";
 import { company } from "@/config/company";
 import { CompanyLogo } from "@/components/erp/CompanyLogo";
+import { LegalLinks } from "@/components/layout/LegalPage";
 
 export function AuthLayout({
   title,
@@ -61,6 +62,7 @@ export function AuthLayout({
           <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">{subtitle}</p>
           <div className="mt-7">{children}</div>
+          <LegalLinks className="mt-8" />
         </div>
       </main>
     </div>

@@ -15,6 +15,7 @@ import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as AutomationRouteImport } from './routes/automation'
 import { Route as CrmRouteImport } from './routes/crm'
+import { Route as DataDeletionRouteImport } from './routes/data-deletion'
 import { Route as DocumentsRouteImport } from './routes/documents'
 import { Route as EmployeesRouteImport } from './routes/employees'
 import { Route as ExpensesRouteImport } from './routes/expenses'
@@ -25,6 +26,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as ManufacturingRouteImport } from './routes/manufacturing'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PayrollRouteImport } from './routes/payroll'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as PurchaseRouteImport } from './routes/purchase'
 import { Route as QuotationsRouteImport } from './routes/quotations'
@@ -32,6 +34,7 @@ import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SalesRouteImport } from './routes/sales'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as TravelRouteImport } from './routes/travel'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as AccountingIndexRouteImport } from './routes/accounting.index'
@@ -102,6 +105,11 @@ const CrmRoute = CrmRouteImport.update({
   path: '/crm',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DataDeletionRoute = DataDeletionRouteImport.update({
+  id: '/data-deletion',
+  path: '/data-deletion',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DocumentsRoute = DocumentsRouteImport.update({
   id: '/documents',
   path: '/documents',
@@ -152,6 +160,11 @@ const PayrollRoute = PayrollRouteImport.update({
   path: '/payroll',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -185,6 +198,11 @@ const SalesRoute = SalesRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TravelRoute = TravelRouteImport.update({
@@ -390,6 +408,7 @@ export interface FileRoutesByFullPath {
   '/attendance': typeof AttendanceRouteWithChildren
   '/automation': typeof AutomationRouteWithChildren
   '/crm': typeof CrmRouteWithChildren
+  '/data-deletion': typeof DataDeletionRoute
   '/documents': typeof DocumentsRoute
   '/employees': typeof EmployeesRouteWithChildren
   '/expenses': typeof ExpensesRoute
@@ -400,6 +419,7 @@ export interface FileRoutesByFullPath {
   '/manufacturing': typeof ManufacturingRouteWithChildren
   '/notifications': typeof NotificationsRoute
   '/payroll': typeof PayrollRouteWithChildren
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/purchase': typeof PurchaseRouteWithChildren
   '/quotations': typeof QuotationsRouteWithChildren
@@ -407,6 +427,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/sales': typeof SalesRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
+  '/terms': typeof TermsRoute
   '/travel': typeof TravelRouteWithChildren
   '/users': typeof UsersRouteWithChildren
   '/accounting/$section': typeof AccountingSectionRoute
@@ -450,13 +471,16 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/data-deletion': typeof DataDeletionRoute
   '/documents': typeof DocumentsRoute
   '/expenses': typeof ExpensesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/terms': typeof TermsRoute
   '/accounting/$section': typeof AccountingSectionRoute
   '/attendance/$section': typeof AttendanceSectionRoute
   '/automation/$section': typeof AutomationSectionRoute
@@ -503,6 +527,7 @@ export interface FileRoutesById {
   '/attendance': typeof AttendanceRouteWithChildren
   '/automation': typeof AutomationRouteWithChildren
   '/crm': typeof CrmRouteWithChildren
+  '/data-deletion': typeof DataDeletionRoute
   '/documents': typeof DocumentsRoute
   '/employees': typeof EmployeesRouteWithChildren
   '/expenses': typeof ExpensesRoute
@@ -513,6 +538,7 @@ export interface FileRoutesById {
   '/manufacturing': typeof ManufacturingRouteWithChildren
   '/notifications': typeof NotificationsRoute
   '/payroll': typeof PayrollRouteWithChildren
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/purchase': typeof PurchaseRouteWithChildren
   '/quotations': typeof QuotationsRouteWithChildren
@@ -520,6 +546,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/sales': typeof SalesRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
+  '/terms': typeof TermsRoute
   '/travel': typeof TravelRouteWithChildren
   '/users': typeof UsersRouteWithChildren
   '/accounting/$section': typeof AccountingSectionRoute
@@ -569,6 +596,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/automation'
     | '/crm'
+    | '/data-deletion'
     | '/documents'
     | '/employees'
     | '/expenses'
@@ -579,6 +607,7 @@ export interface FileRouteTypes {
     | '/manufacturing'
     | '/notifications'
     | '/payroll'
+    | '/privacy'
     | '/profile'
     | '/purchase'
     | '/quotations'
@@ -586,6 +615,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sales'
     | '/settings'
+    | '/terms'
     | '/travel'
     | '/users'
     | '/accounting/$section'
@@ -629,13 +659,16 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/activity'
+    | '/data-deletion'
     | '/documents'
     | '/expenses'
     | '/forgot-password'
     | '/login'
     | '/notifications'
+    | '/privacy'
     | '/profile'
     | '/reset-password'
+    | '/terms'
     | '/accounting/$section'
     | '/attendance/$section'
     | '/automation/$section'
@@ -681,6 +714,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/automation'
     | '/crm'
+    | '/data-deletion'
     | '/documents'
     | '/employees'
     | '/expenses'
@@ -691,6 +725,7 @@ export interface FileRouteTypes {
     | '/manufacturing'
     | '/notifications'
     | '/payroll'
+    | '/privacy'
     | '/profile'
     | '/purchase'
     | '/quotations'
@@ -698,6 +733,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sales'
     | '/settings'
+    | '/terms'
     | '/travel'
     | '/users'
     | '/accounting/$section'
@@ -746,6 +782,7 @@ export interface RootRouteChildren {
   AttendanceRoute: typeof AttendanceRouteWithChildren
   AutomationRoute: typeof AutomationRouteWithChildren
   CrmRoute: typeof CrmRouteWithChildren
+  DataDeletionRoute: typeof DataDeletionRoute
   DocumentsRoute: typeof DocumentsRoute
   EmployeesRoute: typeof EmployeesRouteWithChildren
   ExpensesRoute: typeof ExpensesRoute
@@ -756,6 +793,7 @@ export interface RootRouteChildren {
   ManufacturingRoute: typeof ManufacturingRouteWithChildren
   NotificationsRoute: typeof NotificationsRoute
   PayrollRoute: typeof PayrollRouteWithChildren
+  PrivacyRoute: typeof PrivacyRoute
   ProfileRoute: typeof ProfileRoute
   PurchaseRoute: typeof PurchaseRouteWithChildren
   QuotationsRoute: typeof QuotationsRouteWithChildren
@@ -763,6 +801,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SalesRoute: typeof SalesRouteWithChildren
   SettingsRoute: typeof SettingsRouteWithChildren
+  TermsRoute: typeof TermsRoute
   TravelRoute: typeof TravelRouteWithChildren
   UsersRoute: typeof UsersRouteWithChildren
 }
@@ -809,6 +848,13 @@ declare module '@tanstack/react-router' {
       path: '/crm'
       fullPath: '/crm'
       preLoaderRoute: typeof CrmRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/data-deletion': {
+      id: '/data-deletion'
+      path: '/data-deletion'
+      fullPath: '/data-deletion'
+      preLoaderRoute: typeof DataDeletionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/documents': {
@@ -881,6 +927,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayrollRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile': {
       id: '/profile'
       path: '/profile'
@@ -928,6 +981,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/travel': {
@@ -1436,6 +1496,7 @@ const rootRouteChildren: RootRouteChildren = {
   AttendanceRoute: AttendanceRouteWithChildren,
   AutomationRoute: AutomationRouteWithChildren,
   CrmRoute: CrmRouteWithChildren,
+  DataDeletionRoute: DataDeletionRoute,
   DocumentsRoute: DocumentsRoute,
   EmployeesRoute: EmployeesRouteWithChildren,
   ExpensesRoute: ExpensesRoute,
@@ -1446,6 +1507,7 @@ const rootRouteChildren: RootRouteChildren = {
   ManufacturingRoute: ManufacturingRouteWithChildren,
   NotificationsRoute: NotificationsRoute,
   PayrollRoute: PayrollRouteWithChildren,
+  PrivacyRoute: PrivacyRoute,
   ProfileRoute: ProfileRoute,
   PurchaseRoute: PurchaseRouteWithChildren,
   QuotationsRoute: QuotationsRouteWithChildren,
@@ -1453,6 +1515,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SalesRoute: SalesRouteWithChildren,
   SettingsRoute: SettingsRouteWithChildren,
+  TermsRoute: TermsRoute,
   TravelRoute: TravelRouteWithChildren,
   UsersRoute: UsersRouteWithChildren,
 }

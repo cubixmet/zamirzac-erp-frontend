@@ -121,7 +121,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
   }),
   beforeLoad: ({ location }) => {
-    const publicPrefixes = ["/login", "/forgot-password", "/reset-password"];
+    const publicPrefixes = [
+      "/login",
+      "/forgot-password",
+      "/reset-password",
+      "/privacy",
+      "/terms",
+      "/data-deletion",
+    ];
     const isPublic = publicPrefixes.some((p) => location.pathname.startsWith(p));
     if (!isPublic && typeof window !== "undefined") {
       const token = getAccessToken();
