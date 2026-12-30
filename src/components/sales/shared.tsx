@@ -1659,7 +1659,7 @@ export function printDocumentSheet(opts: {
         ${ps["show_company_logo"] !== false && company.logo ? `<img src="${escapeHtml(company.logo)}" alt="Logo" style="height:32px;width:auto;object-fit:contain;margin:0 auto 3px;display:block;" />` : ""}
         ${ps["show_company_name"] !== false ? `<div class="t-bold" style="font-size:1.15em;">${escapeHtml(company.name)}</div>` : ""}
         ${ps["show_company_phone"] !== false ? `<div>Ph: ${escapeHtml(company.phone)}</div>` : ""}
-        ${ps["show_company_gstin"] !== false ? `<div>GSTIN: ${escapeHtml(company.gstin)}</div>` : ""}
+        ${ps["show_company_gstin"] !== false && company.gstin ? `<div>GSTIN: ${escapeHtml(company.gstin)}</div>` : ""}
       </div>
       <div class="t-rule"></div>
       <div class="t-center t-bold">${escapeHtml(opts.title)}</div>
@@ -1668,7 +1668,7 @@ export function printDocumentSheet(opts: {
       <div class="t-rule"></div>
       <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amt</th></tr></thead><tbody>${tRows}</tbody></table>
       <div class="t-rule"></div>
-      ${ps["thermal_show_gst"] !== false ? `<div class="t-row"><span>GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>` : ""}
+      ${ps["thermal_show_gst"] !== false && company.gstRegistered ? `<div class="t-row"><span>GST</span><span>${escapeHtml(inr2(t.tax))}</span></div>` : ""}
       <div class="t-row t-bold" style="font-size:1.1em;"><span>Total</span><span>${escapeHtml(inr(t.grand))}</span></div>
       ${opts.received !== undefined && ps["show_received_amount"] !== false ? `<div class="t-row"><span>Received</span><span>${escapeHtml(inr(opts.received))}</span></div><div class="t-row"><span>Balance</span><span>${escapeHtml(inr(balDue))}</span></div>` : ""}
       ${showQr && qrSrc ? `<div class="t-center" style="margin-top:6px;"><img src="${escapeHtml(qrSrc)}" alt="QR" style="width:84px;height:84px;object-fit:contain;" /><div class="t-bold">SCAN &amp; PAY</div></div>` : showQr && upiVal ? `<div class="t-center" style="margin-top:4px;">UPI: ${escapeHtml(upiVal)}</div>` : ""}
@@ -1684,7 +1684,7 @@ export function printDocumentSheet(opts: {
   }
 
   const minRows = Number(ps["min_item_rows"] || 0);
-  const padRows = minRows > opts.lines.length ? Array.from({ length: minRows - opts.lines.length }, () => `<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("") : "";
+  const padRows = minRows > opts.lines.length ? Array.from({ length: minRows - opts.lines.length }, () => `<tr><td>&nbsp;</td>${"<td></td>".repeat(company.gstRegistered ? 6 : 5)}</tr>`).join("") : "";
 
   const rowsHtml = opts.lines
     .map((l, idx) => {

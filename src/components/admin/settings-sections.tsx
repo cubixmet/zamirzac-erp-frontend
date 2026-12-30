@@ -1606,9 +1606,14 @@ export function PrintSettings() {
   const coName = String(company.name || "Zamirzac Solutions");
   const coPhone = String(company.phone || "8891633035");
   const coEmail = String(company.email || "info@zamirzac.com");
-  const coGstin = String(company.gstin || "32AABCU9603R1Z");
+  // Sample figures below; a business without a GSTIN must not see GST in its preview.
+  const gstOn = company.gstRegistered;
+  const showGstin = gstOn && cfg.show_company_gstin;
+  const showTaxSummary = gstOn && cfg.show_tax_summary;
+  const sampleTitle = gstOn ? "Tax Invoice" : "Invoice";
+  const coGstin = company.gstin;
   const coAddr = String(biz["billing_address"] || company.location || "Calicut, Kerala");
-  const bankTxt = String(biz["bank_details"] || "Federal Bank · A/c 102100004821 · IFSC FDRL0001021");
+  const bankTxt = String(biz["bank_details"] || "Bank details not set");
   const termsTxt = String(biz["footer_note"] || "Thanks for doing business with us!");
   const accent = cfg.accent_color || "#1E40AF";
   const layout = cfg.regular_layout || "Tally Theme";
@@ -1775,7 +1780,7 @@ export function PrintSettings() {
                   <ToggleRow label="Address" k="show_company_address" />
                   <ToggleRow label="Email" k="show_company_email" />
                   <ToggleRow label="Phone Number" k="show_company_phone" />
-                  <ToggleRow label="GSTIN on Sale" k="show_company_gstin" />
+                  {gstOn ? <ToggleRow label="GSTIN on Sale" k="show_company_gstin" /> : null}
                   <ToggleRow label="Ship To section" k="show_ship_to" />
                   <ToggleRow label="Transportation details" k="show_transport_details" />
                   <ToggleRow label="Bank Details" k="show_bank_details" />
@@ -1873,7 +1878,7 @@ export function PrintSettings() {
                   </label>
                   <ToggleRow label="HSN / SAC column" k="show_hsn_col" />
                   <ToggleRow label="Total Item Quantity row" k="show_total_item_qty" />
-                  <ToggleRow label="Tax HSN Summary table" k="show_tax_summary" />
+                  {gstOn ? <ToggleRow label="Tax HSN Summary table" k="show_tax_summary" /> : null}
                   <ToggleRow label="Received Amount" k="show_received_amount" />
                   <ToggleRow label="Balance Amount" k="show_balance_amount" />
                   <ToggleRow label="Previous & Current Balance" k="show_previous_balance" />
@@ -1929,8 +1934,8 @@ export function PrintSettings() {
                 </div>
 
                 <ToggleRow label="Use Bold Text Styling" k="thermal_bold_text" />
-                <ToggleRow label="Show Company Header & GSTIN" k="show_company_gstin" />
-                <ToggleRow label="Show GST Breakdown" k="thermal_show_gst" />
+                {gstOn ? <ToggleRow label="Show Company Header & GSTIN" k="show_company_gstin" /> : null}
+                {gstOn ? <ToggleRow label="Show GST Breakdown" k="thermal_show_gst" /> : null}
                 <ToggleRow label="Show Received & Balance" k="show_received_amount" />
                 <ToggleRow label="Show Footer Thank-You Note" k="thermal_show_footer" />
                 <label className="flex items-center justify-between text-xs pt-1">
@@ -1962,7 +1967,7 @@ export function PrintSettings() {
                   <>
                     <div className="mb-2 flex items-center justify-between gap-3">
                       <div className="flex-1 px-4 py-2 text-center text-sm font-bold tracking-wider uppercase text-white" style={{ backgroundColor: accent }}>
-                        TAX INVOICE
+                        {sampleTitle.toUpperCase()}
                       </div>
                       {cfg.show_company_logo ? (
                         <div className="flex h-10 w-16 items-center justify-center rounded border border-slate-200 bg-white p-1">
@@ -1975,7 +1980,7 @@ export function PrintSettings() {
                       {cfg.show_company_phone ? <div className="text-slate-600">Phone no.: {coPhone}</div> : null}
                       {cfg.show_company_email ? <div className="text-slate-600">Email: {coEmail}</div> : null}
                       {cfg.show_company_address ? <div className="text-slate-600">{coAddr}</div> : null}
-                      {cfg.show_company_gstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
+                      {showGstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
                     </div>
                     <div className="mb-2 grid grid-cols-3 gap-2 text-[9.5px]">
                       <div>
@@ -1987,7 +1992,7 @@ export function PrintSettings() {
                         <div className="font-bold mb-0.5" style={{ color: accent }}>Bill To:</div>
                         <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
                         <div className="text-slate-600">Mavoor Road, Calicut, Kerala</div>
-                        <div className="text-slate-600">GSTIN: 32VGVG7878V1Z5</div>
+                        {gstOn ? <div className="text-slate-600">GSTIN: 32VGVG7878V1Z5</div> : null}
                       </div>
                       <div>
                         {cfg.show_transport_details ? (
@@ -2002,13 +2007,13 @@ export function PrintSettings() {
                   </>
                 ) : isGst1 ? (
                   <>
-                    <div className="mb-1 text-center text-xs font-bold tracking-wide text-slate-800">Tax Invoice</div>
+                    <div className="mb-1 text-center text-xs font-bold tracking-wide text-slate-800">{sampleTitle}</div>
                     <div className="mb-2 flex items-start justify-between border-b border-slate-200 pb-2">
                       <div>
                         {cfg.show_company_name ? <div className="text-sm font-bold text-slate-900">{coName}</div> : null}
                         {cfg.show_company_address ? <div className="text-slate-600">{coAddr}</div> : null}
                         <div className="text-slate-600">
-                          {cfg.show_company_phone ? `Ph: ${coPhone}` : ""} {cfg.show_company_gstin ? `· GSTIN: ${coGstin}` : ""}
+                          {cfg.show_company_phone ? `Ph: ${coPhone}` : ""} {showGstin ? `· GSTIN: ${coGstin}` : ""}
                         </div>
                       </div>
                       {cfg.show_company_logo ? (
@@ -2033,7 +2038,7 @@ export function PrintSettings() {
                 ) : isLandscape ? (
                   <>
                     <div className="mb-0 border border-b-0 border-slate-300 py-1 text-center text-xs font-bold tracking-wide">
-                      Tax Invoice <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[8.5px] font-medium text-slate-600">LANDSCAPE</span>
+                      {sampleTitle} <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[8.5px] font-medium text-slate-600">LANDSCAPE</span>
                     </div>
                     <div className="grid grid-cols-12 border border-b-0 border-slate-300 p-2 items-center">
                       <div className="col-span-8 flex items-center gap-2.5">
@@ -2045,7 +2050,7 @@ export function PrintSettings() {
                         <div>
                           {cfg.show_company_name ? <div className="text-sm font-bold">{coName}</div> : null}
                           <div className="text-slate-600">
-                            {cfg.show_company_phone ? `Phone: ${coPhone}` : ""} {cfg.show_company_gstin ? `· GSTIN: ${coGstin}` : ""}
+                            {cfg.show_company_phone ? `Phone: ${coPhone}` : ""} {showGstin ? `· GSTIN: ${coGstin}` : ""}
                           </div>
                         </div>
                       </div>
@@ -2071,7 +2076,7 @@ export function PrintSettings() {
                 ) : (
                   <>
                     <div className="mb-1 text-center text-xs font-bold tracking-wide uppercase" style={{ color: accent }}>
-                      Tax Invoice
+                      {sampleTitle}
                     </div>
                     <div className="mb-0 flex items-start justify-between border border-slate-300 p-2">
                       <div className="flex items-start gap-2.5">
@@ -2086,7 +2091,7 @@ export function PrintSettings() {
                           <div className="text-slate-600">
                             {cfg.show_company_phone ? `Ph: ${coPhone}` : ""} {cfg.show_company_email ? `· ${coEmail}` : ""}
                           </div>
-                          {cfg.show_company_gstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
+                          {showGstin ? <div className="text-slate-600">GSTIN: {coGstin}</div> : null}
                         </div>
                       </div>
                     </div>
@@ -2095,7 +2100,7 @@ export function PrintSettings() {
                         <div className="font-bold mb-0.5">Bill To:</div>
                         <div className="font-semibold">Classic Enterprises Pvt. Ltd.</div>
                         <div>Mavoor Road, Calicut, Kerala</div>
-                        <div>Ph: 9846000000 · GSTIN: 32VGVG7878V1Z5</div>
+                        <div>Ph: 9846000000{gstOn ? " · GSTIN: 32VGVG7878V1Z5" : ""}</div>
                         {cfg.show_ship_to ? <div className="mt-1 border-t border-slate-200 pt-1 text-slate-600">Ship To: Main Campus Store</div> : null}
                       </div>
                       <div className="p-2">
@@ -2120,7 +2125,7 @@ export function PrintSettings() {
                       {cfg.show_hsn_col ? <th className={cn("p-1 text-left", !isGst1 && "border border-slate-300")}>HSN/SAC</th> : null}
                       <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Qty</th>
                       <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Rate</th>
-                      <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>GST</th>
+                      {gstOn ? <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>GST</th> : null}
                       <th className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>Amount</th>
                     </tr>
                   </thead>
@@ -2131,8 +2136,8 @@ export function PrintSettings() {
                       {cfg.show_hsn_col ? <td className={cn("p-1", !isGst1 && "border border-slate-300")}>3926</td> : null}
                       <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>100</td>
                       <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹25.00</td>
-                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>18%</td>
-                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹2,950.00</td>
+                      {gstOn ? <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>18%</td> : null}
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>{gstOn ? "₹2,950.00" : "₹2,500.00"}</td>
                     </tr>
                     <tr>
                       <td className={cn("p-1", !isGst1 && "border border-slate-300")}>2</td>
@@ -2140,8 +2145,8 @@ export function PrintSettings() {
                       {cfg.show_hsn_col ? <td className={cn("p-1", !isGst1 && "border border-slate-300")}>6307</td> : null}
                       <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>100</td>
                       <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹10.00</td>
-                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>12%</td>
-                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹1,120.00</td>
+                      {gstOn ? <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>12%</td> : null}
+                      <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>{gstOn ? "₹1,120.00" : "₹1,000.00"}</td>
                     </tr>
                     {Array.from({ length: emptyPreviewRows }).map((_, idx) => (
                       <tr key={idx}>
@@ -2151,15 +2156,15 @@ export function PrintSettings() {
                         <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
                         <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
                         <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
-                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} />
+                        {gstOn ? <td className={cn("p-1", !isGst1 && "border border-slate-300")} /> : null}
                       </tr>
                     ))}
                     {cfg.show_total_item_qty ? (
                       <tr className={cn("font-semibold", isHeaderBanner ? "text-white" : "bg-slate-50")} style={isHeaderBanner ? { backgroundColor: accent } : undefined}>
                         <td className={cn("p-1", !isGst1 && "border border-slate-300")} colSpan={cfg.show_hsn_col ? 3 : 2}>Total</td>
                         <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>200</td>
-                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} colSpan={2} />
-                        <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>₹4,070.00</td>
+                        <td className={cn("p-1", !isGst1 && "border border-slate-300")} colSpan={gstOn ? 2 : 1} />
+                        <td className={cn("p-1 text-right", !isGst1 && "border border-slate-300")}>{gstOn ? "₹4,070.00" : "₹3,500.00"}</td>
                       </tr>
                     ) : null}
                   </tbody>
@@ -2170,19 +2175,19 @@ export function PrintSettings() {
                   <>
                     <div className="mb-2 border border-slate-300 text-[9px] divide-y divide-slate-300">
                       <div className="grid grid-cols-4 divide-x divide-slate-300">
-                        <div className="p-1">Sub Total: <b>₹3,500</b></div>
-                        <div className="p-1">Tax: <b>₹570</b></div>
-                        <div className="p-1 col-span-2">Total: <b>₹4,070.00</b> {cfg.show_amount_in_words ? "(Four Thousand Seventy Only)" : ""}</div>
+                        {gstOn ? <div className="p-1">Sub Total: <b>₹3,500</b></div> : null}
+                        {gstOn ? <div className="p-1">Tax: <b>₹570</b></div> : null}
+                        <div className="p-1 col-span-2">Total: <b>{gstOn ? "₹4,070.00" : "₹3,500.00"}</b> {cfg.show_amount_in_words ? (gstOn ? "(Four Thousand Seventy Only)" : "(Three Thousand Five Hundred Only)") : ""}</div>
                       </div>
                       <div className="grid grid-cols-3 divide-x divide-slate-300">
                         {cfg.show_received_amount ? <div className="p-1">Received: ₹2,000.00</div> : null}
-                        {cfg.show_balance_amount ? <div className="p-1">Balance: ₹2,070.00</div> : null}
-                        {cfg.show_previous_balance ? <div className="p-1">Curr Bal: ₹3,570.00</div> : null}
+                        {cfg.show_balance_amount ? <div className="p-1">Balance: {gstOn ? "₹2,070.00" : "₹1,500.00"}</div> : null}
+                        {cfg.show_previous_balance ? <div className="p-1">Curr Bal: {gstOn ? "₹3,570.00" : "₹3,000.00"}</div> : null}
                       </div>
                     </div>
                     <div className="mb-2 grid grid-cols-12 border border-slate-300 text-[9px]">
                       <div className="col-span-7 border-r border-slate-300 p-1">
-                        {cfg.show_tax_summary ? "HSN/SAC Summary · 3926 (CGST ₹225 + SGST ₹225) · 6307 (CGST ₹60 + SGST ₹60)" : "Tax details hidden"}
+                        {showTaxSummary ? "HSN/SAC Summary · 3926 (CGST ₹225 + SGST ₹225) · 6307 (CGST ₹60 + SGST ₹60)" : (gstOn ? "Tax details hidden" : "")}
                       </div>
                       <div className="col-span-5 p-1.5">
                         {cfg.show_bank_details ? (
@@ -2200,19 +2205,19 @@ export function PrintSettings() {
                 ) : isLandscape2 ? (
                   <div className="mb-2 grid grid-cols-12 gap-2 text-[9px]">
                     <div className="col-span-7 border border-slate-300 p-1.5">
-                      {cfg.show_tax_summary ? (
+                      {showTaxSummary ? (
                         <>
                           <div className="font-semibold mb-1">HSN/SAC Tax Breakdown</div>
                           <div>3926: Taxable ₹2,500 · CGST 9% ₹225 · SGST 9% ₹225</div>
                           <div>6307: Taxable ₹1,000 · CGST 6% ₹60 · SGST 6% ₹60</div>
                         </>
-                      ) : "Tax breakdown disabled"}
+                      ) : (gstOn ? "Tax breakdown disabled" : "")}
                     </div>
                     <div className="col-span-5 border border-slate-300 p-1.5 space-y-0.5">
-                      <div className="flex justify-between font-bold"><span>Total</span><span>₹4,070.00</span></div>
-                      {cfg.show_amount_in_words ? <div className="text-slate-600">Four Thousand Seventy Rupees Only</div> : null}
+                      <div className="flex justify-between font-bold"><span>Total</span><span>{gstOn ? "₹4,070.00" : "₹3,500.00"}</span></div>
+                      {cfg.show_amount_in_words ? <div className="text-slate-600">{gstOn ? "Four Thousand Seventy" : "Three Thousand Five Hundred"} Rupees Only</div> : null}
                       {cfg.show_received_amount ? <div className="flex justify-between"><span>Received</span><span>₹2,000.00</span></div> : null}
-                      {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                      {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>{gstOn ? "₹2,070.00" : "₹1,500.00"}</span></div> : null}
                     </div>
                   </div>
                 ) : isGst1 ? (
@@ -2220,18 +2225,18 @@ export function PrintSettings() {
                     <div className="mb-2 grid grid-cols-12 gap-4 text-[9.5px]">
                       <div className="col-span-7 space-y-1.5">
                         {cfg.show_amount_in_words ? (
-                          <div><div className="font-semibold">Invoice Amount In Words</div><div className="text-slate-600">Four Thousand Seventy Rupees Only</div></div>
+                          <div><div className="font-semibold">Invoice Amount In Words</div><div className="text-slate-600">{gstOn ? "Four Thousand Seventy" : "Three Thousand Five Hundred"} Rupees Only</div></div>
                         ) : null}
                         {cfg.show_terms ? (
                           <div><div className="font-semibold">Terms and Conditions</div><div className="text-slate-600">{termsTxt}</div></div>
                         ) : null}
                       </div>
                       <div className="col-span-5 space-y-0.5">
-                        <div className="flex justify-between"><span>Sub Total</span><span>₹3,500.00</span></div>
-                        <div className="flex justify-between"><span>CGST + SGST</span><span>₹570.00</span></div>
-                        <div className="flex justify-between px-1.5 py-0.5 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>₹4,070.00</span></div>
+                        {gstOn ? <div className="flex justify-between"><span>Sub Total</span><span>₹3,500.00</span></div> : null}
+                        {gstOn ? <div className="flex justify-between"><span>CGST + SGST</span><span>₹570.00</span></div> : null}
+                        <div className="flex justify-between px-1.5 py-0.5 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>{gstOn ? "₹4,070.00" : "₹3,500.00"}</span></div>
                         {cfg.show_received_amount ? <div className="flex justify-between"><span>Received</span><span>₹2,000.00</span></div> : null}
-                        {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between"><span>Balance</span><span>{gstOn ? "₹2,070.00" : "₹1,500.00"}</span></div> : null}
                       </div>
                     </div>
                     <div className="grid grid-cols-12 border-t border-dotted border-slate-400 pt-2 text-[9px]">
@@ -2268,7 +2273,7 @@ export function PrintSettings() {
                         {cfg.show_bank_details ? <div><div className="font-bold" style={{ color: accent }}>Pay To:</div><div className="text-slate-600">{bankTxt}</div></div> : null}
                       </div>
                       {cfg.show_amount_in_words ? (
-                        <div><div className="font-bold" style={{ color: accent }}>Invoice Amount In Words</div><div>Four Thousand Seventy Rupees Only</div></div>
+                        <div><div className="font-bold" style={{ color: accent }}>Invoice Amount In Words</div><div>{gstOn ? "Four Thousand Seventy" : "Three Thousand Five Hundred"} Rupees Only</div></div>
                       ) : null}
                       {cfg.show_terms ? (
                         <div><div className="font-bold" style={{ color: accent }}>Terms and Conditions</div><div className="text-slate-600">{termsTxt}</div></div>
@@ -2276,11 +2281,11 @@ export function PrintSettings() {
                     </div>
                     <div className="col-span-5">
                       <div className="border border-slate-300 text-[9.5px]">
-                        <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>Sub Total</span><span>₹3,500.00</span></div>
-                        <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>GST Total</span><span>₹570.00</span></div>
-                        <div className="flex justify-between px-2 py-1 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>₹4,070.00</span></div>
+                        {gstOn ? <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>Sub Total</span><span>₹3,500.00</span></div> : null}
+                        {gstOn ? <div className="flex justify-between border-b border-slate-200 px-2 py-0.5"><span>GST Total</span><span>₹570.00</span></div> : null}
+                        <div className="flex justify-between px-2 py-1 font-bold text-white" style={{ backgroundColor: accent }}><span>Total</span><span>{gstOn ? "₹4,070.00" : "₹3,500.00"}</span></div>
                         {cfg.show_received_amount ? <div className="flex justify-between border-t border-slate-200 px-2 py-0.5"><span>Received</span><span>₹2,000.00</span></div> : null}
-                        {cfg.show_balance_amount ? <div className="flex justify-between border-t border-slate-200 px-2 py-0.5"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between border-t border-slate-200 px-2 py-0.5"><span>Balance</span><span>{gstOn ? "₹2,070.00" : "₹1,500.00"}</span></div> : null}
                       </div>
                       {cfg.show_signatory ? <div className="mt-4 text-right font-semibold">For {coName} · Authorized Signatory</div> : null}
                     </div>
@@ -2288,7 +2293,7 @@ export function PrintSettings() {
                 ) : (
                   <div className="mb-2 grid grid-cols-12 gap-2">
                     <div className="col-span-7 space-y-1.5">
-                      {cfg.show_tax_summary ? (
+                      {showTaxSummary ? (
                         <table className="w-full border-collapse border border-slate-300 text-[9px]">
                           <thead>
                             <tr className="bg-slate-100 font-bold text-slate-900">
@@ -2310,20 +2315,20 @@ export function PrintSettings() {
                       ) : null}
                       {cfg.show_amount_in_words ? (
                         <div className="border border-slate-300 p-1.5">
-                          <span className="font-semibold">Amount in Words ({cfg.amount_words_format}):</span> Four Thousand Seventy Rupees Only
+                          <span className="font-semibold">Amount in Words ({cfg.amount_words_format}):</span> {gstOn ? "Four Thousand Seventy" : "Three Thousand Five Hundred"} Rupees Only
                         </div>
                       ) : null}
                     </div>
                     <div className="col-span-5 border border-slate-300">
                       <div className="border-b border-slate-300 bg-slate-100 px-2 py-1 font-bold text-slate-900">Amounts</div>
                       <div className="divide-y divide-slate-200 px-2 text-[9.5px]">
-                        <div className="flex justify-between py-0.5 font-bold"><span>Total</span><span>₹4,070.00</span></div>
+                        <div className="flex justify-between py-0.5 font-bold"><span>Total</span><span>{gstOn ? "₹4,070.00" : "₹3,500.00"}</span></div>
                         {cfg.show_received_amount ? <div className="flex justify-between py-0.5"><span>Received</span><span>₹2,000.00</span></div> : null}
-                        {cfg.show_balance_amount ? <div className="flex justify-between py-0.5"><span>Balance</span><span>₹2,070.00</span></div> : null}
+                        {cfg.show_balance_amount ? <div className="flex justify-between py-0.5"><span>Balance</span><span>{gstOn ? "₹2,070.00" : "₹1,500.00"}</span></div> : null}
                         {cfg.show_previous_balance ? (
                           <>
                             <div className="flex justify-between py-0.5 text-slate-500"><span>Previous Balance</span><span>₹1,500.00</span></div>
-                            <div className="flex justify-between py-0.5 font-semibold"><span>Current Balance</span><span>₹3,570.00</span></div>
+                            <div className="flex justify-between py-0.5 font-semibold"><span>Current Balance</span><span>{gstOn ? "₹3,570.00" : "₹3,000.00"}</span></div>
                           </>
                         ) : null}
                       </div>
@@ -2384,23 +2389,23 @@ export function PrintSettings() {
                   {cfg.show_company_logo ? <CompanyLogo className="mx-auto mb-1 h-8 w-8" /> : null}
                   {cfg.show_company_name ? <div className="font-bold text-sm">{coName}</div> : null}
                   <div>Ph: {coPhone}</div>
-                  {cfg.show_company_gstin ? <div>GSTIN: {coGstin}</div> : null}
+                  {showGstin ? <div>GSTIN: {coGstin}</div> : null}
                 </div>
                 <div className="my-1.5 border-t border-dashed border-slate-400" />
-                <div className="text-center font-bold">TAX INVOICE</div>
+                <div className="text-center font-bold">{sampleTitle.toUpperCase()}</div>
                 <div>Bill To: Classic Enterprises</div>
                 <div className="flex justify-between"><span>No: INV-DEC-2026-0001</span><span>27/12/2026</span></div>
                 <div className="my-1.5 border-t border-dashed border-slate-400" />
                 <div className="flex justify-between font-bold border-b border-dotted border-slate-300 pb-0.5">
                   <span>Item</span><span>Qty</span><span>Amt</span>
                 </div>
-                <div className="flex justify-between py-0.5"><span>1. RFID ID Card</span><span>100</span><span>₹2,950</span></div>
-                <div className="flex justify-between py-0.5"><span>2. Satin Lanyard</span><span>100</span><span>₹1,120</span></div>
+                <div className="flex justify-between py-0.5"><span>1. RFID ID Card</span><span>100</span><span>{gstOn ? "₹2,950" : "₹2,500"}</span></div>
+                <div className="flex justify-between py-0.5"><span>2. Satin Lanyard</span><span>100</span><span>{gstOn ? "₹1,120" : "₹1,000"}</span></div>
                 <div className="my-1.5 border-t border-dashed border-slate-400" />
-                {cfg.thermal_show_gst ? <div className="flex justify-between"><span>GST Tax:</span><span>₹570.00</span></div> : null}
-                <div className="flex justify-between font-bold text-sm"><span>Total:</span><span>₹4,070.00</span></div>
+                {gstOn && cfg.thermal_show_gst ? <div className="flex justify-between"><span>GST Tax:</span><span>₹570.00</span></div> : null}
+                <div className="flex justify-between font-bold text-sm"><span>Total:</span><span>{gstOn ? "₹4,070.00" : "₹3,500.00"}</span></div>
                 {cfg.show_received_amount ? <div className="flex justify-between"><span>Received:</span><span>₹2,000.00</span></div> : null}
-                {cfg.show_received_amount ? <div className="flex justify-between"><span>Balance:</span><span>₹2,070.00</span></div> : null}
+                {cfg.show_received_amount ? <div className="flex justify-between"><span>Balance:</span><span>{gstOn ? "₹2,070.00" : "₹1,500.00"}</span></div> : null}
                 {cfg.show_upi_qr ? (
                   <div className="mt-2 flex flex-col items-center">
                     {qrResolvedSrc ? (
