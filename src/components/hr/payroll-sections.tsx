@@ -21,7 +21,17 @@ import { CompanyLogo } from "@/components/erp/CompanyLogo";
 
 const flow = ["Draft", "Review", "Approved", "Processed"] as const;
 
-type LiveSlip = Slip & { backendId?: number; payrollRunStatus?: string };
+type LiveSlip = Slip & {
+  backendId?: number | undefined;
+  payrollRunStatus?: string | undefined;
+  pfApplicable?: boolean | undefined;
+  esiApplicable?: boolean | undefined;
+  basicPct?: number | undefined;
+  hraPct?: number | undefined;
+  conveyancePct?: number | undefined;
+  specialPct?: number | undefined;
+  expenseClaims?: Array<{ id: number; code: string; title: string; amount: number }> | undefined;
+};
 type LiveRun = Run & {
   backendId?: number;
   paymentAccountId?: number | null;
@@ -90,6 +100,13 @@ function mapBackendSlip(s: any): LiveSlip {
     net: Number(s.net) || 0,
     iso: monthToIsoEnd(s.month),
     payrollRunStatus: s.payroll_run_status || undefined,
+    pfApplicable: s.pf_applicable ?? true,
+    esiApplicable: s.esi_applicable ?? true,
+    basicPct: Number(s.basic_pct ?? 0) || undefined,
+    hraPct: Number(s.hra_pct ?? 0) || undefined,
+    conveyancePct: Number(s.conveyance_pct ?? 0) || undefined,
+    specialPct: Number(s.special_pct ?? 0) || undefined,
+    expenseClaims: Array.isArray(s.expense_claims) ? s.expense_claims : undefined,
   };
 }
 
@@ -233,7 +250,7 @@ export function SalaryStructure() {
     <>
       <SectionHeader
         title="Salary structure"
-        description="Basic salary + Role-based allowance split, statutory deductions, and auto-split on update."
+        description="India CTC percentage breakup (Basic / HRA / Conveyance / Special), Role allowance, and PF/ESI toggles."
         actions={<ExportButtons exportEndpoint="/hr/employees/export/" filenamePrefix="salary_structure" moduleName="Payroll" />}
       />
       <DataTable
@@ -251,14 +268,16 @@ export function SalaryStructure() {
           { key: "c", header: "Conveyance", align: "right", render: (e) => inr(e.conveyance) },
           { key: "s", header: "Special", align: "right", render: (e) => inr(e.special) },
           { key: "g", header: "Gross", align: "right", sort: (e) => e.gross, render: (e) => <b>{inr(e.gross)}</b> },
-          { key: "pf", header: "Employer PF", align: "right", render: (e) => e.pfApplicable === false ? <M>Exempt</M> : inr(Math.round(Math.min(e.basic, 15000) * 0.12)) },
+          { key: "pf", header: "PF / ESI", align: "right", render: (e) => `${e.pfApplicable === false ? "PF Exempt" : inr(Math.round(Math.min(e.basic, 15000) * 0.12))} · ${e.esiApplicable === false ? "ESI Exempt" : "ESI On"}` },
         ]}
         onSave={async (data, item) => {
           if (!item?.pk) {
             toast.error("Employee database ID not available.");
             return false;
           }
-          const autoSplit = String(data["Auto-split by Role"] ?? "No") === "Yes";
+          const splitMode = String(data["Split mode"] ?? "India CTC %");
+          const ctcAutoSplit = splitMode === "India CTC %";
+          const autoSplit = splitMode === "Role-based";
           const basic = Math.max(0, Number(data["Basic (₹)"] ?? item.basic) || 0);
           const roleAllowance = Math.max(0, Number(data["Role allowance (₹)"] ?? (item.roleAllowance || 0)) || 0);
           const hra = Math.max(0, Number(data["HRA (₹)"] ?? item.hra) || 0);
@@ -267,15 +286,16 @@ export function SalaryStructure() {
           const pfApplicable = String(data["PF applicable"] ?? "Yes") === "Yes";
           const esiApplicable = String(data["ESI applicable"] ?? "Yes") === "Yes";
           const reason = String(data["Revision reason"] || "").trim();
-          const grossTotal = Number(data["Total gross for auto-split (₹)"] || 0);
+          const grossTotal = Number(data["Monthly CTC / Gross (₹)"] || 0);
           await api.patch(`/hr/employees/${item.pk}/salary-structure/`, {
             basic_salary: basic,
             role_allowance: roleAllowance,
             hra,
             conveyance,
             special_allowance: special,
+            ctc_auto_split: ctcAutoSplit && grossTotal > 0,
             auto_split: autoSplit,
-            ...(autoSplit && grossTotal > 0 ? { gross_salary: grossTotal } : {}),
+            ...((ctcAutoSplit || autoSplit) && grossTotal > 0 ? { gross_salary: grossTotal } : {}),
             pf_applicable: pfApplicable,
             esi_applicable: esiApplicable,
             ...(reason ? { revision_reason: reason } : {}),
@@ -287,8 +307,8 @@ export function SalaryStructure() {
         form={(e) => (
           <FormGrid
             fields={[
-              { label: "Auto-split by Role", value: "No", options: ["No", "Yes"] },
-              { label: "Total gross for auto-split (₹)", value: e?.gross ?? 0, type: "number", min: 0, step: "any", required: false },
+              { label: "Split mode", value: "Manual", options: ["Manual", "India CTC %", "Role-based"] },
+              { label: "Monthly CTC / Gross (₹)", value: e?.gross ?? 0, type: "number", min: 0, step: "any", required: false },
               { label: "Basic (₹)", value: e?.basic, type: "number", min: 0, step: "any" },
               { label: "Role allowance (₹)", value: e?.roleAllowance ?? 0, type: "number", min: 0, step: "any", required: false },
               { label: "HRA (₹)", value: e?.hra, type: "number", min: 0, step: "any" },
@@ -581,21 +601,30 @@ export function MonthlyPayroll() {
   );
 }
 
-export function printPayslip(slip: Slip, e: any, paper: PaperSize = "A4") {
+export function printPayslip(slip: LiveSlip, e: any, paper: PaperSize = "A4") {
+  const pct = (v: number, fallback?: number) => {
+    if (fallback && fallback > 0) return ` (${Math.round(fallback)}%)`;
+    return slip.gross > 0 && v > 0 ? ` (${Math.round((v / slip.gross) * 100)}%)` : "";
+  };
   const earn: [string, number][] = [
-    ["Basic", slip.basic],
+    [`Basic${pct(slip.basic, slip.basicPct)}`, slip.basic],
     ["Role allowance", slip.roleAllowance || 0],
-    ["House rent allowance", slip.hra],
-    ["Conveyance", slip.conveyance],
-    ["Special allowance", slip.special],
+    [`House rent allowance${pct(slip.hra, slip.hraPct)}`, slip.hra],
+    [`Conveyance${pct(slip.conveyance, slip.conveyancePct)}`, slip.conveyance],
+    [`Special allowance${pct(slip.special, slip.specialPct)}`, slip.special],
     ["Overtime", slip.overtime],
     ["Travel allowance", slip.ta],
-    ["Expense reimbursements (bills)", slip.reimbursement || 0],
+    [
+      slip.expenseClaims?.length
+        ? `Expense reimbursements (${slip.expenseClaims.map((c) => c.code).join(", ")})`
+        : "Expense reimbursements (bills)",
+      slip.reimbursement || 0,
+    ],
     ["Other adjustments", slip.adjust],
   ];
   const ded: [string, number][] = [
-    ["Provident fund (12%)", slip.pf],
-    ["ESI (0.75%)", slip.esi],
+    [slip.pfApplicable === false ? "Provident fund (Exempt)" : "Provident fund (12%)", slip.pf],
+    [slip.esiApplicable === false ? "ESI (Exempt)" : "ESI (0.75%)", slip.esi],
     ["Professional tax", slip.pt],
     ["Income tax (TDS)", slip.tds],
     [`Late deduction (${slip.lateMinutes || 0} min)`, slip.lateDeduction || 0],
@@ -697,20 +726,29 @@ export function PayslipDialog({ slip, onClose }: { slip: LiveSlip | null; onClos
 
   if (!slip) return null;
   const e = getEmp(slip.emp);
+  const pct = (v: number, fallback?: number) => {
+    if (fallback && fallback > 0) return ` (${Math.round(fallback)}%)`;
+    return slip.gross > 0 && v > 0 ? ` (${Math.round((v / slip.gross) * 100)}%)` : "";
+  };
   const earn: [string, number][] = [
-    ["Basic", slip.basic],
+    [`Basic${pct(slip.basic, slip.basicPct)}`, slip.basic],
     ["Role allowance", slip.roleAllowance || 0],
-    ["House rent allowance", slip.hra],
-    ["Conveyance", slip.conveyance],
-    ["Special allowance", slip.special],
+    [`House rent allowance${pct(slip.hra, slip.hraPct)}`, slip.hra],
+    [`Conveyance${pct(slip.conveyance, slip.conveyancePct)}`, slip.conveyance],
+    [`Special allowance${pct(slip.special, slip.specialPct)}`, slip.special],
     ["Overtime", slip.overtime],
     ["Travel allowance", slip.ta],
-    ["Expense reimbursements (bills)", slip.reimbursement || 0],
+    [
+      slip.expenseClaims?.length
+        ? `Expense reimbursements (${slip.expenseClaims.map((c) => c.code).join(", ")})`
+        : "Expense reimbursements (bills)",
+      slip.reimbursement || 0,
+    ],
     ["Other adjustments", slip.adjust],
   ];
   const ded: [string, number][] = [
-    ["Provident fund (12%)", slip.pf],
-    ["ESI (0.75%)", slip.esi],
+    [slip.pfApplicable === false ? "Provident fund (Exempt)" : "Provident fund (12%)", slip.pf],
+    [slip.esiApplicable === false ? "ESI (Exempt)" : "ESI (0.75%)", slip.esi],
     ["Professional tax", slip.pt],
     ["Income tax (TDS)", slip.tds],
     [`Late deduction (${slip.lateMinutes || 0} min)`, slip.lateDeduction || 0],

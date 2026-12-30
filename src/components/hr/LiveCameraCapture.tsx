@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, RefreshCw, AlertCircle, Check, SwitchCamera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { dataUrlToFile } from "@/lib/utils";
 
 interface LiveCameraCaptureProps {
   onCapture: (base64Image: string) => void;
@@ -9,6 +11,10 @@ interface LiveCameraCaptureProps {
   className?: string;
   initialCaptured?: string | null;
   autoStart?: boolean;
+  defaultFacingMode?: "user" | "environment";
+  overlayMode?: "face" | "none";
+  captureLabel?: string;
+  capturedLabel?: string;
 }
 
 export function LiveCameraCapture({
@@ -17,6 +23,10 @@ export function LiveCameraCapture({
   className = "",
   initialCaptured = null,
   autoStart = true,
+  defaultFacingMode = "user",
+  overlayMode = "face",
+  captureLabel = "Capture Selfie",
+  capturedLabel = "Selfie Captured",
 }: LiveCameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -25,7 +35,7 @@ export function LiveCameraCapture({
   const [cameraEnabled, setCameraEnabled] = useState(Boolean(autoStart));
   const [isStarting, setIsStarting] = useState(Boolean(autoStart));
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [facingMode, setFacingMode] = useState<"user" | "environment">(defaultFacingMode);
 
   const stopStream = () => {
     if (streamRef.current) {
@@ -164,7 +174,7 @@ export function LiveCameraCapture({
               className="h-full w-full object-cover"
             />
             <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded bg-emerald-600/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow">
-              <Check className="size-3" /> Selfie Captured
+              <Check className="size-3" /> {capturedLabel}
             </div>
           </div>
         ) : (
@@ -196,9 +206,11 @@ export function LiveCameraCapture({
                   <SwitchCamera className="size-4" />
                 </button>
                 {/* Face Alignment Oval Overlay */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="h-44 w-36 rounded-[50%] border-2 border-dashed border-white/40 shadow-sm" />
-                </div>
+                {overlayMode === "face" ? (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    <div className="h-44 w-36 rounded-[50%] border-2 border-dashed border-white/40 shadow-sm" />
+                  </div>
+                ) : null}
               </>
             )}
           </div>
@@ -222,7 +234,7 @@ export function LiveCameraCapture({
             disabled={isStarting || Boolean(cameraError)}
             onClick={handleCapture}
           >
-            <Camera className="mr-2 size-4" /> Capture Selfie
+            <Camera className="mr-2 size-4" /> {captureLabel}
           </Button>
         )}
         {!autoStart && !capturedImage && (
@@ -244,5 +256,67 @@ export function LiveCameraCapture({
         )}
       </div>
     </div>
+  );
+}
+
+export function TakePhotoButton({
+  onCaptureFile,
+  filenamePrefix = "photo",
+  label = "Take photo",
+  title = "Take photo with camera",
+  description = "Point camera at the sample, artwork, bill, or document and capture.",
+  variant = "outline",
+  size = "sm",
+  disabled = false,
+  className,
+}: {
+  onCaptureFile: (file: File, base64Url: string) => void | Promise<void>;
+  filenamePrefix?: string;
+  label?: string;
+  title?: string;
+  description?: string;
+  variant?: "default" | "outline" | "secondary" | "ghost";
+  size?: "default" | "sm" | "lg" | "icon";
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <Button
+        type="button"
+        size={size}
+        variant={variant}
+        disabled={disabled}
+        className={className}
+        onClick={() => setOpen(true)}
+      >
+        <Camera className="size-4 mr-1.5" /> {label}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          {open ? (
+            <LiveCameraCapture
+              autoStart
+              defaultFacingMode="environment"
+              overlayMode="none"
+              captureLabel="Capture Photo"
+              capturedLabel="Photo Captured"
+              onCapture={async (b64) => {
+                const file = dataUrlToFile(b64, `${filenamePrefix}_${Date.now()}.jpg`);
+                setOpen(false);
+                await onCaptureFile(file, b64);
+              }}
+              onCancel={() => setOpen(false)}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

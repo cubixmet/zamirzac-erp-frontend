@@ -1,7 +1,7 @@
 import { AppLink } from "@/components/erp/AppLink";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowDownRight, ArrowUpRight, Download, Plus, TriangleAlert } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, BellRing, Check, Download, Plus, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart,
@@ -23,6 +23,7 @@ import { appealsStore, useStoreValue } from "@/data/self-attendance";
 import { companyConfig as company } from "@/config/company";
 import { DashboardAttendanceWidget } from "@/components/dashboard/AttendanceWidget";
 import { OrderTrackerTrigger } from "@/components/erp/OrderTrackerDrawer";
+import { fetchNotifications } from "@/components/admin/center-sections";
 import { useCan } from "@/lib/access";
 
 export const Route = createFileRoute("/")({
@@ -84,6 +85,20 @@ interface DashboardSummary {
     reorder: number;
     warehouse: string;
   }>;
+  due_followups?: Array<{
+    id: string;
+    backend_id: number;
+    customer: string;
+    contact: string;
+    contact_phone: string;
+    type: string;
+    date: string;
+    time: string;
+    assigned: string;
+    notes: string;
+    status: string;
+    is_overdue: boolean;
+  }>;
   series: Array<{
     label: string;
     sales: number;
@@ -131,8 +146,11 @@ function Dashboard() {
 
   const canViewAccounting = useCan("View", "Accounting");
   const canViewSales = useCan("View", "Sales");
+  const canViewPurchase = useCan("View", "Purchase");
   const canViewInventory = useCan("View", "Inventory");
+  const canViewCrm = useCan("View", "CRM");
   const canViewFinance = canViewAccounting || canViewSales;
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,7 +174,30 @@ function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [period, selectedMonth, fromDate, toDate]);
+  }, [period, selectedMonth, fromDate, toDate, reloadTick]);
+
+  const dueFollowUps = useMemo(() => {
+    const raw = liveData?.due_followups ?? [];
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    return raw.map((fu) => {
+      const overdueNow = fu.is_overdue || fu.date < todayIso || (fu.date === todayIso && (!fu.time || fu.time <= nowHHMM));
+      return { ...fu, overdueNow };
+    });
+  }, [liveData?.due_followups]);
+  const dueNowCount = dueFollowUps.filter((f) => f.overdueNow).length;
+
+  const markFollowUpDone = async (id: string, customer: string) => {
+    try {
+      await api.patch(`/sales/follow-ups/${id}/mark-complete/`, {});
+      toast.success(`Follow-up for ${customer} completed`);
+      setReloadTick((t) => t + 1);
+      void fetchNotifications(true, true);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to mark follow-up complete");
+    }
+  };
 
   const activePeriodHint =
     period === "month_pick"
@@ -174,13 +215,59 @@ function Dashboard() {
   };
 
   const kpis = [
-    { label: "Total Sales", value: totals.sales, delta: 0 },
-    { label: "Total Purchases", value: totals.purchase, delta: 0 },
-    { label: "Receivables", value: liveData?.totals?.receivables ?? 0, delta: 0, hint: "Customer balance" },
-    { label: "Payables", value: liveData?.totals?.payables ?? 0, delta: 0, hint: "Supplier dues" },
-    { label: "Cash Balance", value: liveData?.totals?.cash_balance ?? 0, delta: 0, hint: "Cash accounts" },
-    { label: "Bank Balance", value: liveData?.totals?.bank_balance ?? 0, delta: 0, hint: "Bank accounts" },
-    { label: "Net Profit", value: totals.profit, delta: 0 },
+    {
+      label: "Total Sales",
+      value: totals.sales,
+      delta: 0,
+      to: canViewSales ? ("/sales/$section" as const) : null,
+      params: { section: "invoices" },
+    },
+    {
+      label: "Total Purchases",
+      value: totals.purchase,
+      delta: 0,
+      to: canViewPurchase ? ("/purchase/$section" as const) : null,
+      params: { section: "bills" },
+    },
+    {
+      label: "Receivables",
+      value: liveData?.totals?.receivables ?? 0,
+      delta: 0,
+      hint: "Customer balance",
+      to: canViewAccounting ? ("/accounting/$section" as const) : canViewSales ? ("/sales/$section" as const) : null,
+      params: canViewAccounting ? { section: "customer-ledger" } : { section: "invoices" },
+    },
+    {
+      label: "Payables",
+      value: liveData?.totals?.payables ?? 0,
+      delta: 0,
+      hint: "Supplier dues",
+      to: canViewAccounting ? ("/accounting/$section" as const) : canViewPurchase ? ("/purchase/$section" as const) : null,
+      params: canViewAccounting ? { section: "supplier-ledger" } : { section: "bills" },
+    },
+    {
+      label: "Cash Balance",
+      value: liveData?.totals?.cash_balance ?? 0,
+      delta: 0,
+      hint: "Cash accounts",
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "cash-bank" },
+    },
+    {
+      label: "Bank Balance",
+      value: liveData?.totals?.bank_balance ?? 0,
+      delta: 0,
+      hint: "Bank accounts",
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "cash-bank" },
+    },
+    {
+      label: "Net Profit",
+      value: totals.profit,
+      delta: 0,
+      to: canViewAccounting ? ("/accounting/$section" as const) : null,
+      params: { section: "profit-loss" },
+    },
   ];
 
   return (
@@ -191,6 +278,20 @@ function Dashboard() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <OrderTrackerTrigger variant="dashboard" />
+            {(canViewCrm || canViewSales) && dueFollowUps.length > 0 && (
+              <Link
+                to="/crm/$section"
+                params={{ section: "follow-ups" }}
+                className={
+                  dueNowCount > 0
+                    ? "inline-flex items-center gap-1.5 rounded-md border border-amber-600 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
+                    : "inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/15"
+                }
+              >
+                <BellRing className="size-3.5" />
+                {dueNowCount > 0 ? `Follow-ups Due (${dueNowCount})` : `Today's Follow-ups (${dueFollowUps.length})`}
+              </Link>
+            )}
             {(canViewInventory || canViewFinance) && (liveData?.low_stock ?? []).length > 0 && (
               <Link
                 to="/inventory/$section"
@@ -233,6 +334,54 @@ function Dashboard() {
 
       <DashboardAttendanceWidget />
 
+      {(canViewCrm || canViewSales) && dueFollowUps.length > 0 ? (
+        <Panel
+          title="Scheduled & Due Follow-ups"
+          description="Meetings, calls and client reminders scheduled for today or overdue"
+          className={dueNowCount > 0 ? "border-amber-500/60 bg-amber-500/[0.04]" : "border-primary/30 bg-primary/[0.02]"}
+          actions={
+            <Link to="/crm/$section" params={{ section: "follow-ups" }} className="text-xs font-medium text-primary hover:underline">
+              Open CRM Follow-ups
+            </Link>
+          }
+        >
+          <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {dueFollowUps.slice(0, 6).map((fu) => (
+              <div
+                key={fu.id}
+                className={
+                  fu.overdueNow
+                    ? "flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/[0.04] p-3"
+                    : "flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-3"
+                }
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold">{fu.customer}</span>
+                    <StatusBadge
+                      status={fu.overdueNow ? "overdue" : "info"}
+                      label={fu.overdueNow ? "Due / Overdue" : `Today ${fu.time || ""}`.trim()}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {fu.type} · {fu.contact || "Contact"}{fu.contact_phone ? ` (${fu.contact_phone})` : ""} · {fu.date}{fu.time ? ` ${fu.time}` : ""}
+                  </p>
+                  {fu.notes ? <p className="line-clamp-2 text-xs text-foreground/80">{fu.notes}</p> : null}
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 px-2 text-xs"
+                  onClick={() => void markFollowUpDone(fu.id, fu.customer)}
+                >
+                  <Check className="mr-1 size-3" /> Done
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+
       {canViewFinance && (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -260,9 +409,15 @@ function Dashboard() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
             {kpis.map((k) => {
               const up = k.delta >= 0;
-              return (
-                <Panel key={k.label} bodyClassName="p-4">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{k.label}</p>
+              const card = (
+                <Panel
+                  bodyClassName="p-4"
+                  className={k.to ? "h-full transition-colors hover:border-primary/40 hover:bg-muted/20" : "h-full"}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{k.label}</p>
+                    {k.to ? <ArrowUpRight className="size-3.5 text-muted-foreground/70" /> : null}
+                  </div>
                   <p className="mt-2 text-lg font-semibold tabular text-foreground">{inr(k.value)}</p>
                   <div className="mt-1.5 flex items-center justify-between text-xs">
                     <span className={up ? "inline-flex items-center gap-1 font-medium text-success" : "inline-flex items-center gap-1 font-medium text-destructive"}>
@@ -271,6 +426,13 @@ function Dashboard() {
                     <span className="text-muted-foreground">{k.hint ?? activePeriodHint}</span>
                   </div>
                 </Panel>
+              );
+              return k.to ? (
+                <Link key={k.label} to={k.to} params={k.params as any} className="block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {card}
+                </Link>
+              ) : (
+                <div key={k.label}>{card}</div>
               );
             })}
           </div>

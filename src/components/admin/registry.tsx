@@ -34,6 +34,7 @@ export const userSections: Sec[] = [
 
 export const settingSections: Sec[] = [
   { slug: "", label: "Business", group: "Business", component: S.BusinessSettings, description: "Company, address, GST, invoice, financial year and currency settings." },
+  { slug: "print", label: "Print & Templates", group: "Business", component: S.PrintSettings, description: "Tally regular & Thermal POS printer layouts, colors, and live invoice preview." },
   { slug: "sales", label: "Sales", group: "Modules", component: S.SalesSettings, description: "Invoice numbering, tax, pricing and payment terms." },
   { slug: "purchase", label: "Purchase", group: "Modules", component: S.PurchaseSettings, description: "Purchase numbering, terms and supplier rules." },
   { slug: "inventory", label: "Inventory", group: "Modules", component: S.InventorySettings, description: "Units, categories, minimum stock and alerts." },

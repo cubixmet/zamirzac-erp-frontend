@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -58,6 +59,7 @@ export interface LiveQuotation extends Quotation {
   customerGstin?: string | null;
   customerAddress?: string;
   customerEmail?: string;
+  customerPhone?: string;
   createdAt?: string;
   updatedAt?: string;
   lines: LiveLine[];
@@ -90,6 +92,7 @@ interface CatalogItemOption {
   id: number;
   code: string;
   name: string;
+  aliases?: string;
   unit: string;
   price: number;
   tax: number;
@@ -108,6 +111,7 @@ function mapQuotation(q: any): LiveQuotation {
     customerGstin: q.customer_gstin || null,
     customerAddress: q.customer_address || "—",
     customerEmail: q.customer_email || "",
+    customerPhone: q.customer_phone || "",
     lines: (q.lines || []).map((l: any) => ({
       itemId: l.item,
       code: l.item_code || "",
@@ -634,6 +638,7 @@ export function QuoteTemplates() {
           id: x.id,
           code: x.code,
           name: x.name,
+          aliases: x.aliases || "",
           unit: x.uom_code || "Nos",
           price: Number(x.selling_price) || 0,
           tax: salesTaxRate(x.default_tax_rate),
@@ -859,7 +864,7 @@ export function QuoteTemplates() {
                     {(editingTpl.lines || []).map((l, idx) => (
                       <TableRow key={idx}>
                         <TableCell>
-                          <Select
+                          <SearchableSelect
                             value={String(l.item)}
                             onValueChange={(v) => {
                               const picked = items.find((it) => String(it.id) === v);
@@ -874,18 +879,16 @@ export function QuoteTemplates() {
                               };
                               setEditingTpl({ ...editingTpl, lines: next });
                             }}
-                          >
-                            <SelectTrigger className="h-8">
-                              <SelectValue placeholder="Choose item" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {items.map((it) => (
-                                <SelectItem key={it.id} value={String(it.id)}>
-                                  {it.name} ({it.code})
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                            placeholder="Choose item"
+                            searchPlaceholder="Search product name, alias, or code..."
+                            className="h-8"
+                            options={items.map((it) => ({
+                              value: String(it.id),
+                              label: it.name,
+                              description: [it.code, it.aliases].filter(Boolean).join(" · "),
+                              keywords: [it.code, it.aliases || ""].filter(Boolean),
+                            }))}
+                          />
                         </TableCell>
                         <TableCell>
                           <Input
@@ -1124,6 +1127,8 @@ export function QuoteDetail({ id }: { id: string }) {
   const [meetingOpen, setMeetingOpen] = useState(false);
   const [meetingDate, setMeetingDate] = useState(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
   const [meetingTime, setMeetingTime] = useState("10:30");
+  const [meetingContact, setMeetingContact] = useState("");
+  const [meetingPhone, setMeetingPhone] = useState("");
   const [meetingNote, setMeetingNote] = useState("");
   const [savingMeeting, setSavingMeeting] = useState(false);
 
@@ -1244,11 +1249,19 @@ export function QuoteDetail({ id }: { id: string }) {
   const handleScheduleMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!meetingDate || !q.customer) return;
+    const contactName = meetingContact.trim() || q.customer;
+    const phone = (meetingPhone.trim() || q.customerPhone || "").trim();
+    if (!phone) {
+      toast.error("Contact phone number is required");
+      return;
+    }
     setSavingMeeting(true);
     try {
       await api.post("/sales/follow-ups/", {
         customer: q.customer,
         quotation: q.backendId || null,
+        contact: contactName,
+        contact_phone: phone,
         follow_up_type: "Meeting",
         scheduled_date: meetingDate,
         scheduled_time: meetingTime ? `${meetingTime}:00` : null,
@@ -1427,6 +1440,14 @@ export function QuoteDetail({ id }: { id: string }) {
             <DialogDescription>Set a reminder for {q.customer} regarding {q.id}.</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleScheduleMeeting} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Contact person" required>
+                <Input value={meetingContact} onChange={(e) => setMeetingContact(e.target.value)} placeholder={q.customer} className="h-9" />
+              </Field>
+              <Field label="Phone number" required>
+                <Input value={meetingPhone || q.customerPhone || ""} onChange={(e) => setMeetingPhone(e.target.value)} placeholder="+91 98460 00000" required className="h-9" />
+              </Field>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Meeting date" required>
                 <Input type="date" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} required className="h-9" />

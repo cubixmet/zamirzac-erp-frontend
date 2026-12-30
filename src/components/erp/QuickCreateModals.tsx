@@ -1,9 +1,11 @@
 import { parseTaxRate } from "@/lib/tax-rate";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GstinInsight } from "./GstinInsight";
-import { Plus } from "lucide-react";
+import { Camera, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, resolveMediaUrl } from "@/lib/api";
+import { dataUrlToFile } from "@/lib/utils";
+import { LiveCameraCapture } from "@/components/hr/LiveCameraCapture";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -452,20 +454,44 @@ export function QuickCreateUomDialog({
   );
 }
 
+export interface QuickProductInitial {
+  code: string;
+  name: string;
+  aliases?: string | undefined;
+  type?: string | undefined;
+  category?: string | undefined;
+  unit?: string | undefined;
+  hsnCode?: string | undefined;
+  purchase?: number | undefined;
+  sell?: number | undefined;
+  minSell?: number | undefined;
+  tax?: number | undefined;
+  min?: number | undefined;
+  reorderQuantity?: number | undefined;
+  autoReorderEnabled?: boolean | undefined;
+  status?: "Active" | "Inactive" | undefined;
+  image?: string | null | undefined;
+}
+
 export function QuickCreateProductDialog({
   open,
   onOpenChange,
   onCreated,
   defaultType = "Finished Good",
+  editItem = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (created: any) => void;
   defaultType?: "Finished Good" | "Raw Material" | "Consumable" | "Service";
+  editItem?: QuickProductInitial | null;
 }) {
+  const isEdit = Boolean(editItem?.code);
   const [categories, setCategories] = useState<any[]>([]);
   const [uoms, setUoms] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
   const [catOpen, setCatOpen] = useState(false);
   const [uomOpen, setUomOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -477,32 +503,165 @@ export function QuickCreateProductDialog({
   const [uomId, setUomId] = useState<string>("");
   const [purchasePrice, setPurchasePrice] = useState("0");
   const [sellingPrice, setSellingPrice] = useState("0");
+  const [minSellingPrice, setMinSellingPrice] = useState("0");
   const [taxRate, setTaxRate] = useState("18");
   const [hsnCode, setHsnCode] = useState("");
+  const [aliases, setAliases] = useState("");
   const [minAlert, setMinAlert] = useState("10");
+  const [reorderQty, setReorderQty] = useState("0");
+  const [autoReorder, setAutoReorder] = useState(false);
   const [openingStock, setOpeningStock] = useState("0");
   const [openingBranch, setOpeningBranch] = useState("");
+  const [status, setStatus] = useState<"Active" | "Inactive">("Active");
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [clearExistingImage, setClearExistingImage] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const revokeObjectUrl = () => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
-    if (!open) return;
-    setItemType(defaultType);
-    Promise.all([
-      api.get<any>("/catalog/categories/?page_size=200").catch(() => []),
-      api.get<any>("/catalog/uoms/?page_size=200").catch(() => []),
-      api.get<any>("/branches/?page_size=100").catch(() => []),
-    ]).then(([cRes, uRes, bRes]) => {
-      const cList = Array.isArray(cRes) ? cRes : (cRes?.results ?? []);
-      const uList = Array.isArray(uRes) ? uRes : (uRes?.results ?? []);
-      const bList = Array.isArray(bRes) ? bRes : (bRes?.results ?? []);
+    return () => revokeObjectUrl();
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setShowCamera(false);
+      return;
+    }
+
+    revokeObjectUrl();
+    setImageFile(null);
+    setClearExistingImage(false);
+    setShowCamera(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+
+    if (editItem) {
+      setCode(editItem.code || "");
+      setName(editItem.name || "");
+      setItemType(editItem.type || defaultType);
+      setPurchasePrice(String(editItem.purchase ?? 0));
+      setSellingPrice(String(editItem.sell ?? 0));
+      setMinSellingPrice(String(editItem.minSell ?? 0));
+      setTaxRate(String(parseTaxRate(editItem.tax)));
+      setHsnCode(editItem.hsnCode || "");
+      setAliases(editItem.aliases || "");
+      setMinAlert(String(editItem.min ?? 10));
+      setReorderQty(String(editItem.reorderQuantity ?? 0));
+      setAutoReorder(Boolean(editItem.autoReorderEnabled));
+      setStatus(editItem.status === "Inactive" ? "Inactive" : "Active");
+      setOpeningStock("0");
+      setImagePreview(resolveMediaUrl(editItem.image));
+    } else {
+      setCode("");
+      setName("");
+      setItemType(defaultType);
+      setPurchasePrice("0");
+      setSellingPrice("0");
+      setMinSellingPrice("0");
+      setTaxRate("18");
+      setHsnCode("");
+      setAliases("");
+      setMinAlert("10");
+      setReorderQty("0");
+      setAutoReorder(false);
+      setStatus("Active");
+      setOpeningStock("0");
+      setImagePreview(null);
+    }
+
+    let cancelled = false;
+    const loadDropdowns = async () => {
+      setMetaLoading(true);
+      setMetaError(null);
+      const [cRes, uRes, bRes] = await Promise.allSettled([
+        api.get<any>("/catalog/categories/?page_size=200"),
+        api.get<any>("/catalog/uoms/?page_size=200"),
+        api.get<any>("/branches/?page_size=100"),
+      ]);
+      if (cancelled) return;
+
+      const failed: string[] = [];
+      const toList = (res: PromiseSettledResult<any>, label: string) => {
+        if (res.status === "rejected") {
+          failed.push(label);
+          return [];
+        }
+        return Array.isArray(res.value) ? res.value : (res.value?.results ?? []);
+      };
+
+      const cList = toList(cRes, "categories");
+      const uList = toList(uRes, "units");
+      const bList = toList(bRes, "branches");
       setCategories(cList);
       setUoms(uList);
       setBranches(bList);
-      if (cList.length && !categoryId) setCategoryId(String(cList[0].id));
-      if (uList.length && !uomId) setUomId(String(uList[0].id));
-      if (bList.length && !openingBranch) setOpeningBranch(String(bList[0].id));
-    });
-  }, [open, defaultType]);
+
+      if (cList.length) {
+        const matchedCat = editItem?.category
+          ? cList.find((c: any) => c.name?.toLowerCase() === editItem.category?.toLowerCase())
+          : null;
+        setCategoryId(String(matchedCat?.id ?? cList[0].id));
+      }
+      if (uList.length) {
+        const matchedUom = editItem?.unit
+          ? uList.find(
+              (u: any) =>
+                u.code?.toLowerCase() === editItem.unit?.toLowerCase() ||
+                u.name?.toLowerCase() === editItem.unit?.toLowerCase()
+            )
+          : null;
+        setUomId(String(matchedUom?.id ?? uList[0].id));
+      }
+      if (bList.length) {
+        const preferredBranch = bList.find((b: any) => b.is_active !== false) ?? bList[0];
+        setOpeningBranch((prev) => prev || String(preferredBranch.id));
+      }
+      if (failed.length) {
+        const msg = `Could not load ${failed.join(", ")}. Please refresh or click Retry.`;
+        setMetaError(msg);
+        toast.error(msg);
+      }
+      setMetaLoading(false);
+    };
+
+    void loadDropdowns();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, defaultType, editItem]);
+
+  const handleFilePick = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file.");
+      return;
+    }
+    revokeObjectUrl();
+    const url = URL.createObjectURL(file);
+    objectUrlRef.current = url;
+    setImageFile(file);
+    setImagePreview(url);
+    setClearExistingImage(false);
+    setShowCamera(false);
+  };
+
+  const handleRemovePhoto = () => {
+    revokeObjectUrl();
+    setImageFile(null);
+    setImagePreview(null);
+    if (isEdit && editItem?.image) {
+      setClearExistingImage(true);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -512,8 +671,9 @@ export function QuickCreateProductDialog({
     }
     setSaving(true);
     try {
-      let created: any;
+      let saved: any;
       const numOpening = Number(openingStock) || 0;
+      const endpoint = isEdit ? `/catalog/items/${editItem!.code}/` : "/catalog/items/";
       if (imageFile) {
         const fd = new FormData();
         fd.append("code", code.trim().toUpperCase());
@@ -523,15 +683,21 @@ export function QuickCreateProductDialog({
         fd.append("uom", uomId);
         fd.append("purchase_price", String(Number(purchasePrice) || 0));
         fd.append("selling_price", String(Number(sellingPrice) || 0));
+        fd.append("min_selling_price", String(Number(minSellingPrice) || 0));
         fd.append("default_tax_rate", String(parseTaxRate(taxRate)));
-        if (hsnCode.trim()) fd.append("hsn_code", hsnCode.trim().toUpperCase());
+        fd.append("hsn_code", hsnCode.trim().toUpperCase());
+        fd.append("aliases", aliases.trim());
         fd.append("min_stock_alert", String(Number(minAlert) || 0));
-        if (numOpening > 0) {
+        fd.append("reorder_quantity", String(Number(reorderQty) || 0));
+        fd.append("auto_reorder_enabled", autoReorder ? "true" : "false");
+        fd.append("status", status);
+        fd.append("is_active", status !== "Inactive" ? "true" : "false");
+        if (!isEdit && numOpening > 0) {
           fd.append("opening_stock", String(numOpening));
           if (openingBranch) fd.append("opening_branch", openingBranch);
         }
         fd.append("image", imageFile);
-        created = await api.post<any>("/catalog/items/", fd);
+        saved = isEdit ? await api.patch<any>(endpoint, fd) : await api.post<any>(endpoint, fd);
       } else {
         const payload: Record<string, any> = {
           code: code.trim().toUpperCase(),
@@ -541,26 +707,34 @@ export function QuickCreateProductDialog({
           uom: Number(uomId),
           purchase_price: String(Number(purchasePrice) || 0),
           selling_price: String(Number(sellingPrice) || 0),
+          min_selling_price: String(Number(minSellingPrice) || 0),
           default_tax_rate: parseTaxRate(taxRate),
           hsn_code: hsnCode.trim().toUpperCase(),
+          aliases: aliases.trim(),
           min_stock_alert: Number(minAlert) || 0,
+          reorder_quantity: Number(reorderQty) || 0,
+          auto_reorder_enabled: autoReorder,
+          status,
+          is_active: status !== "Inactive",
         };
-        if (numOpening > 0) {
+        if (isEdit && clearExistingImage) {
+          payload["image"] = null;
+        }
+        if (!isEdit && numOpening > 0) {
           payload["opening_stock"] = String(numOpening);
           if (openingBranch) payload["opening_branch"] = openingBranch;
         }
-        created = await api.post<any>("/catalog/items/", payload);
+        saved = isEdit ? await api.patch<any>(endpoint, payload) : await api.post<any>(endpoint, payload);
       }
-      toast.success(`Item ${created?.code || code.trim().toUpperCase()} created`);
-      setCode("");
-      setName("");
-      setHsnCode("");
-      setOpeningStock("0");
+      toast.success(`Product ${saved?.code || code.trim().toUpperCase()} ${isEdit ? "updated" : "created"}`);
+      revokeObjectUrl();
       setImageFile(null);
-      onCreated(created);
+      setImagePreview(null);
+      setClearExistingImage(false);
+      onCreated(saved);
       onOpenChange(false);
     } catch (err: any) {
-      toast.error(extractApiError(err, "Failed to create item"));
+      toast.error(extractApiError(err, isEdit ? "Failed to update product" : "Failed to create item"));
     } finally {
       setSaving(false);
     }
@@ -569,12 +743,31 @@ export function QuickCreateProductDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[90vh] w-full max-w-xl sm:max-w-2xl overflow-y-auto overflow-x-hidden">
           <DialogHeader>
-            <DialogTitle>New product / item</DialogTitle>
-            <DialogDescription>Add an item with tax rate, opening stock, and optional photo.</DialogDescription>
+            <DialogTitle>{isEdit ? `Edit product (${editItem?.code})` : "New product"}</DialogTitle>
+            <DialogDescription>
+              {isEdit
+                ? "Update product details, pricing, tax rate, or photo."
+                : "Add a product with pricing, tax rate, opening stock, and optional photo."}
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-3">
+            {metaError ? (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <span>{metaError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenChange(false);
+                    setTimeout(() => onOpenChange(true), 50);
+                  }}
+                  className="shrink-0 font-semibold underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
                 <span className="text-xs font-medium text-foreground/80">Item code / SKU <span className="text-destructive">*</span></span>
@@ -592,8 +785,12 @@ export function QuickCreateProductDialog({
                 </Select>
               </label>
               <label className="grid gap-1 text-sm sm:col-span-2">
-                <span className="text-xs font-medium text-foreground/80">Item name <span className="text-destructive">*</span></span>
+                <span className="text-xs font-medium text-foreground/80">Product name <span className="text-destructive">*</span></span>
                 <Input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Product name" className="h-9" />
+              </label>
+              <label className="grid gap-1 text-sm sm:col-span-2">
+                <span className="text-xs font-medium text-foreground/80">Alternate names / Aliases (comma separated)</span>
+                <Input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="e.g. CR80 Card, Blank PVC Card, 0.76mm Card" className="h-9" />
               </label>
               <div className="grid gap-1 text-sm">
                 <div className="flex items-center justify-between">
@@ -603,7 +800,7 @@ export function QuickCreateProductDialog({
                   </button>
                 </div>
                 <Select value={categoryId} onValueChange={setCategoryId}>
-                  <SelectTrigger className="h-9"><SelectValue placeholder="Select category" /></SelectTrigger>
+                  <SelectTrigger className="h-9"><SelectValue placeholder={metaLoading ? "Loading categories..." : "Select category"} /></SelectTrigger>
                   <SelectContent>{categories.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
@@ -615,7 +812,7 @@ export function QuickCreateProductDialog({
                   </button>
                 </div>
                 <Select value={uomId} onValueChange={setUomId}>
-                  <SelectTrigger className="h-9"><SelectValue placeholder="Select unit" /></SelectTrigger>
+                  <SelectTrigger className="h-9"><SelectValue placeholder={metaLoading ? "Loading units..." : "Select unit"} /></SelectTrigger>
                   <SelectContent>{uoms.map((u) => <SelectItem key={u.id} value={String(u.id)}>{u.code} — {u.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
@@ -624,8 +821,12 @@ export function QuickCreateProductDialog({
                 <Input type="number" step="any" min={0} value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} className="h-9" />
               </label>
               <label className="grid gap-1 text-sm">
-                <span className="text-xs font-medium text-foreground/80">Selling price (₹)</span>
+                <span className="text-xs font-medium text-foreground/80">Default selling price (₹)</span>
                 <Input type="number" step="any" min={0} value={sellingPrice} onChange={(e) => setSellingPrice(e.target.value)} className="h-9" />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Minimum selling price (₹)</span>
+                <Input type="number" step="any" min={0} value={minSellingPrice} onChange={(e) => setMinSellingPrice(e.target.value)} className="h-9" />
               </label>
               <label className="grid gap-1 text-sm">
                 <span className="text-xs font-medium text-foreground/80">GST rate (%)</span>
@@ -644,28 +845,107 @@ export function QuickCreateProductDialog({
                 />
               </label>
               <label className="grid gap-1 text-sm">
-                <span className="text-xs font-medium text-foreground/80">Low-stock alert qty</span>
+                <span className="text-xs font-medium text-foreground/80">Minimum stock level</span>
                 <Input type="number" step="any" min={0} value={minAlert} onChange={(e) => setMinAlert(e.target.value)} className="h-9" />
               </label>
               <label className="grid gap-1 text-sm">
-                <span className="text-xs font-medium text-foreground/80">Opening stock qty</span>
-                <Input type="number" step="any" min={0} value={openingStock} onChange={(e) => setOpeningStock(e.target.value)} className="h-9" />
+                <span className="text-xs font-medium text-foreground/80">Default reorder qty</span>
+                <Input type="number" step="any" min={0} value={reorderQty} onChange={(e) => setReorderQty(e.target.value)} placeholder="Auto PO qty" className="h-9" />
               </label>
               <label className="grid gap-1 text-sm">
-                <span className="text-xs font-medium text-foreground/80">Opening branch / warehouse</span>
-                <Select value={openingBranch} onValueChange={setOpeningBranch}>
-                  <SelectTrigger className="h-9"><SelectValue placeholder="Default HQ" /></SelectTrigger>
-                  <SelectContent>{branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
+                <span className="text-xs font-medium text-foreground/80">Status</span>
+                <Select value={status} onValueChange={(v) => setStatus(v as "Active" | "Inactive")}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Active">Active</SelectItem>
+                    <SelectItem value="Inactive">Inactive</SelectItem>
+                  </SelectContent>
                 </Select>
               </label>
-              <label className="grid gap-1 text-sm sm:col-span-2">
-                <span className="text-xs font-medium text-foreground/80">Product image (optional)</span>
-                <Input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} className="h-9" />
+              <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                <input type="checkbox" checked={autoReorder} onChange={(e) => setAutoReorder(e.target.checked)} className="size-4 rounded border-border" />
+                <span className="text-xs font-medium text-foreground/80">Enable automatic low-stock purchase alert &amp; reorder suggestion</span>
               </label>
+              {!isEdit ? (
+                <>
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-xs font-medium text-foreground/80">Opening stock qty</span>
+                    <Input type="number" step="any" min={0} value={openingStock} onChange={(e) => setOpeningStock(e.target.value)} className="h-9" />
+                  </label>
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-xs font-medium text-foreground/80">Opening branch / warehouse</span>
+                    <Select value={openingBranch} onValueChange={setOpeningBranch}>
+                      <SelectTrigger className="h-9"><SelectValue placeholder="Default HQ" /></SelectTrigger>
+                      <SelectContent>{branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </label>
+                </>
+              ) : null}
+
+              <div className="space-y-2 rounded-md border border-border p-3 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground/80">Product photo (optional)</span>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => handleFilePick(e.target.files?.[0])}
+                    />
+                    <Button type="button" size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                      <Upload className="mr-1.5 size-3.5" /> Upload photo
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setShowCamera((s) => !s)}>
+                      <Camera className="mr-1.5 size-3.5" /> {showCamera ? "Hide camera" : "Take photo"}
+                    </Button>
+                  </div>
+                </div>
+
+                {showCamera ? (
+                  <LiveCameraCapture
+                    autoStart
+                    defaultFacingMode="environment"
+                    overlayMode="none"
+                    captureLabel="Capture Photo"
+                    capturedLabel="Photo Captured"
+                    onCapture={(b64) => {
+                      revokeObjectUrl();
+                      const file = dataUrlToFile(b64, `product_${Date.now()}.jpg`);
+                      setImageFile(file);
+                      setImagePreview(b64);
+                      setClearExistingImage(false);
+                      setShowCamera(false);
+                      toast.success("Product photo captured");
+                    }}
+                    onCancel={() => setShowCamera(false)}
+                  />
+                ) : null}
+
+                {imagePreview ? (
+                  <div className="flex items-start gap-3 rounded border border-border bg-muted/20 p-2">
+                    <img src={imagePreview} alt="Product preview" className="h-24 w-24 rounded object-cover border border-border" />
+                    <div className="flex flex-col gap-1.5 text-xs">
+                      <p className="font-medium text-foreground">
+                        {imageFile ? imageFile.name : "Current product photo"}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        className="inline-flex w-fit items-center gap-1 text-destructive hover:underline"
+                      >
+                        <Trash2 className="size-3" /> Remove photo
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Upload an image from device or take a photo directly with camera.</p>
+                )}
+              </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-              <Button type="submit" disabled={saving}>{saving ? "Creating..." : "Create item"}</Button>
+              <Button type="submit" disabled={saving}>{saving ? (isEdit ? "Saving..." : "Creating...") : (isEdit ? "Save changes" : "Create product")}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

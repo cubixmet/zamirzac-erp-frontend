@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { activeEmps, attendance as seedAttendance, empById, leaveTypes, leaves as seedLeaves, type AttStatus, type Employee, type Leave } from "@/data/hr";
@@ -673,18 +674,19 @@ export function EmployeeAttendance() {
               className="h-9 w-40"
               aria-label="Select month"
             />
-            <Select value={emp} onValueChange={setEmp}>
-              <SelectTrigger className="h-9 w-60">
-                <SelectValue placeholder="Select employee" />
-              </SelectTrigger>
-              <SelectContent>
-                {employees.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>
-                    {e.name} ({e.id})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="w-60">
+              <SearchableSelect
+                value={emp}
+                onValueChange={setEmp}
+                placeholder="Select employee"
+                searchPlaceholder="Search employee name or code..."
+                options={employees.map((e) => ({
+                  value: e.id,
+                  label: `${e.name} (${e.id})`,
+                  keywords: [e.name, e.id].filter(Boolean),
+                }))}
+              />
+            </div>
           </div>
         }
       />
@@ -1420,12 +1422,23 @@ export function AttendancePolicySettings() {
     weekly_off_days: ["Sunday"] as string[],
     own_vehicle_rate_per_km: 5,
     company_vehicle_rate_per_km: 0,
+    ctc_basic_pct: 50,
+    ctc_hra_pct: 20,
+    ctc_conveyance_pct: 10,
+    ctc_special_pct: 20,
   });
 
   useEffect(() => {
     api.get<any>("/hr/policy/")
       .then((res) => {
-        if (res) setPolicy((prev) => ({ ...prev, ...res }));
+        if (res) setPolicy((prev) => ({
+          ...prev,
+          ...res,
+          ctc_basic_pct: Number(res.ctc_basic_pct ?? prev.ctc_basic_pct),
+          ctc_hra_pct: Number(res.ctc_hra_pct ?? prev.ctc_hra_pct),
+          ctc_conveyance_pct: Number(res.ctc_conveyance_pct ?? prev.ctc_conveyance_pct),
+          ctc_special_pct: Number(res.ctc_special_pct ?? prev.ctc_special_pct),
+        }));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -1632,6 +1645,65 @@ export function AttendancePolicySettings() {
               {policy.clockin_mobile_only
                 ? "Mobile Only active: Desktop & Laptop PCs are blocked from clocking in/out or starting Overtime on both UI and server."
                 : "All Devices active: Staff can punch attendance from Mobile Phones as well as Desktop/Laptop browsers."}
+            </p>
+          </div>
+        </Panel>
+
+        <Panel title="India CTC salary breakup (%)" description="Global percentage defaults used when splitting a single monthly CTC / Gross figure across salary components">
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Basic Pay (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={policy.ctc_basic_pct}
+                  onChange={(e) => setPolicy({ ...policy, ctc_basic_pct: Number(e.target.value) || 0 })}
+                  className="h-9"
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">HRA (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={policy.ctc_hra_pct}
+                  onChange={(e) => setPolicy({ ...policy, ctc_hra_pct: Number(e.target.value) || 0 })}
+                  className="h-9"
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Conveyance (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={policy.ctc_conveyance_pct}
+                  onChange={(e) => setPolicy({ ...policy, ctc_conveyance_pct: Number(e.target.value) || 0 })}
+                  className="h-9"
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground/80">Special Allowance (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={Math.max(0, Number((100 - (policy.ctc_basic_pct + policy.ctc_hra_pct + policy.ctc_conveyance_pct)).toFixed(2)))}
+                  readOnly
+                  className="h-9 bg-muted/40"
+                />
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Total: {(policy.ctc_basic_pct + policy.ctc_hra_pct + policy.ctc_conveyance_pct).toFixed(1)}% allocated +{" "}
+              {Math.max(0, 100 - (policy.ctc_basic_pct + policy.ctc_hra_pct + policy.ctc_conveyance_pct)).toFixed(1)}% Special = 100%.
             </p>
           </div>
         </Panel>

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/sales/shared";
+import { TakePhotoButton } from "@/components/hr/LiveCameraCapture";
 import { currentUser } from "@/lib/user";
 import { downloadAuthedFile } from "@/lib/download";
 import { documents as seed, type Doc, type DocCategory, type DocType } from "@/data/admin";
@@ -182,11 +183,22 @@ function UploadDialog({ open, onClose, onDone }: { open: boolean; onClose: () =>
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>Upload document</DialogTitle><DialogDescription>PDF, images, Excel, Word or ZIP up to 20 MB. Stored securely on server.</DialogDescription></DialogHeader>
-        <button type="button" onClick={() => ref.current?.click()} className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-border-strong px-4 py-8 text-center hover:bg-muted/40">
-          <Upload className="size-6 text-muted-foreground" />
-          <span className="text-sm font-medium">{file ? file.name : "Click to choose a file"}</span>
-          <span className="text-xs text-muted-foreground">{file ? `${(file.size / 1024).toFixed(0)} KB` : "or drag it here"}</span>
-        </button>
+        <div className="flex flex-col gap-2">
+          <button type="button" onClick={() => ref.current?.click()} className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-border-strong px-4 py-8 text-center hover:bg-muted/40">
+            <Upload className="size-6 text-muted-foreground" />
+            <span className="text-sm font-medium">{file ? file.name : "Click to choose a file"}</span>
+            <span className="text-xs text-muted-foreground">{file ? `${(file.size / 1024).toFixed(0)} KB` : "or take a photo below"}</span>
+          </button>
+          <div className="flex justify-end">
+            <TakePhotoButton
+              filenamePrefix="document"
+              onCaptureFile={(captured) => {
+                setFile(captured);
+                toast.success("Document photo ready to upload");
+              }}
+            />
+          </div>
+        </div>
         <input ref={ref} type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.docx,.doc,.zip" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Category"><Select value={cat} onValueChange={(v) => setCat(v as DocCategory)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{cats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent></Select></Field>

@@ -14,11 +14,42 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { inr } from "@/lib/format";
 import { TODAY, automations as seedAut, defaultSchedule, employees, greetings as seedGreet, importantDates, messages, placeholders, reminderCustomers, reminders as seedRem, templates as seedTpl, type Channel, type Greeting, type Msg, type Reminder, type Template } from "@/data/hr";
 import { M, axis, tip } from "./common";
+import { useLiveEmployees } from "./attendance-sections";
 import { companyConfig as company } from "@/config/company";
+
+type LiveCustomerContact = { name: string; contact: string; email: string; phone: string };
+
+function useLiveCustomerContacts() {
+  const [list, setList] = useState<LiveCustomerContact[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.get<any>("/parties/customers/?page_size=200")
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res) ? res : (res?.results ?? []);
+        setList(
+          rows
+            .filter((c: any) => c?.name)
+            .map((c: any) => ({
+              name: String(c.name),
+              contact: String(c.contact_person || c.name),
+              email: String(c.email || ""),
+              phone: String(c.phone || ""),
+            })),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return list;
+}
 
 const msgBadge = (s: string) => <StatusBadge status={s === "Delivered" || s === "Sent" ? "active" : s === "Failed" ? "failed" : s === "Scheduled" || s === "Queued" ? "planned" : s === "Paused" || s === "Draft" || s === "Sending" ? "pending" : s === "Paid" ? "paid" : "cancelled"} label={s} />;
 const ChannelTag = ({ c }: { c: string }) => <span className="inline-flex items-center gap-1 text-xs">{c !== "WhatsApp" ? <Mail className="size-3.5 text-accent" /> : null}{c !== "Email" ? <MessageCircle className="size-3.5 text-success" /> : null}{c}</span>;
@@ -103,13 +134,22 @@ export function AutomationDashboard() {
 }
 
 function ChannelLog({ channel }: { channel: Channel }) {
+  const liveCustomers = useLiveCustomerContacts();
   const [compose, setCompose] = useState(false);
-  const [to, setTo] = useState(reminderCustomers[0]?.[0] ?? "St. Joseph's College");
-  const [destination, setDestination] = useState(channel === "Email" ? "accounts@stjosephs.edu" : "+91 98460 33035");
+  const [to, setTo] = useState("");
+  const [destination, setDestination] = useState("");
   const [customBody, setCustomBody] = useState("");
   const [sending, setSending] = useState(false);
   const [tpl, setTpl] = useState(seedTpl.find((t) => t.channel === channel || t.channel === "Both")?.id ?? "");
   const [dbRows, setDbRows] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!to && liveCustomers.length > 0) {
+      const first = liveCustomers[0]!;
+      setTo(first.name);
+      setDestination(channel === "Email" ? first.email : first.phone);
+    }
+  }, [liveCustomers, channel, to]);
 
   const loadMessages = () => {
     communicationApi.getMessages({ channel }).then((res) => {
@@ -139,7 +179,13 @@ function ChannelLog({ channel }: { channel: Channel }) {
   useEffect(() => {
     setDbRows([]);
     setTpl(seedTpl.find((t) => t.channel === channel || t.channel === "Both")?.id ?? "");
-    setDestination(channel === "Email" ? "accounts@stjosephs.edu" : "+91 98460 33035");
+    const picked = liveCustomers.find((c) => c.name === to) ?? liveCustomers[0];
+    if (picked) {
+      setTo(picked.name);
+      setDestination(channel === "Email" ? picked.email : picked.phone);
+    } else {
+      setDestination("");
+    }
     loadMessages();
   }, [channel]);
 
@@ -149,7 +195,8 @@ function ChannelLog({ channel }: { channel: Channel }) {
 
   const handleSendNow = async () => {
     setSending(true);
-    const bodyText = customBody || fill(t.body, { "{{customer_name}}": reminderCustomers.find(([c]) => c === to)?.[1] || to });
+    const matchedCust = liveCustomers.find((c) => c.name === to);
+    const bodyText = customBody || fill(t.body, { "{{customer_name}}": matchedCust?.contact || to });
     try {
       const res = await communicationApi.composeMessage({
         phone: destination,
@@ -180,13 +227,38 @@ function ChannelLog({ channel }: { channel: Channel }) {
         <DialogContent className="max-w-2xl">
           <DialogHeader><DialogTitle>New {channel} message</DialogTitle><DialogDescription>Choose a recipient, template, and destination {channel === "Email" ? "email address" : "phone"}.</DialogDescription></DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Recipient" required><Select value={to} onValueChange={(v) => { setTo(v); if (channel === "Email") setDestination(`${v.toLowerCase().replace(/[^a-z0-9]/g, "")}@example.com`); else setDestination(`+91 98460 ${Math.floor(10000 + Math.random() * 89999)}`); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{reminderCustomers.length > 0 ? reminderCustomers.map(([c]) => <SelectItem key={c} value={c}>{c}</SelectItem>) : <SelectItem value={to}>{to}</SelectItem>}</SelectContent></Select></Field>
+            <Field label="Recipient" required>
+              <SearchableSelect
+                value={to}
+                onValueChange={(v) => {
+                  setTo(v);
+                  const picked = liveCustomers.find((c) => c.name === v);
+                  if (picked) {
+                    setDestination(channel === "Email" ? picked.email : picked.phone);
+                  }
+                }}
+                placeholder={liveCustomers.length ? "Select customer" : "No customers loaded"}
+                searchPlaceholder="Search customer name, phone, email..."
+                options={
+                  liveCustomers.length > 0
+                    ? liveCustomers.map((c) => ({
+                        value: c.name,
+                        label: c.name,
+                        description: [c.phone, c.email].filter(Boolean).join(" · "),
+                        keywords: [c.phone || "", c.email || "", c.contact || ""].filter(Boolean),
+                      }))
+                    : to
+                    ? [{ value: to, label: to }]
+                    : []
+                }
+              />
+            </Field>
             <Field label="Template"><Select value={tpl} onValueChange={setTpl}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{seedTpl.filter((x) => x.channel === channel || x.channel === "Both").map((x) => <SelectItem key={x.id} value={x.id}>{x.name}</SelectItem>)}</SelectContent></Select></Field>
           </div>
           <Field label={channel === "WhatsApp" ? "Recipient phone number" : "Recipient email address"} required>
             <Input value={destination} onChange={(e) => setDestination(e.target.value)} placeholder={channel === "WhatsApp" ? "+91 98460 12345" : "client@example.com"} />
           </Field>
-          <Preview channel={channel} subject={fill(t.subject)} body={customBody || fill(t.body, { "{{customer_name}}": reminderCustomers.find(([c]) => c === to)?.[1] || to })} />
+          <Preview channel={channel} subject={fill(t.subject)} body={customBody || fill(t.body, { "{{customer_name}}": liveCustomers.find((c) => c.name === to)?.contact || to })} />
           <Demo />
           <DialogFooter>
             <Button variant="outline" onClick={() => { toast.success("Message scheduled for today 17:00"); setCompose(false); }}>Schedule</Button>
@@ -383,10 +455,12 @@ export function PaymentReminders() {
 }
 
 export function Greetings() {
+  const { employees: liveEmployees } = useLiveEmployees();
+  const liveCustomers = useLiveCustomerContacts();
   const [rows, setRows] = useState(seedGreet);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<"Customer" | "Employee">("Employee");
-  const [name, setName] = useState(employees[0]?.name ?? "");
+  const [name, setName] = useState("");
   const [type, setType] = useState<Greeting["type"]>("Birthday");
   const [date, setDate] = useState(TODAY);
   const [channel, setChannel] = useState<Channel | "Both">("WhatsApp");
@@ -396,7 +470,16 @@ export function Greetings() {
   const t = seedTpl.find((x) => x.id === tpl) ?? seedTpl[0] ?? fallbackTpl;
   const upcoming = rows.filter((g) => g.iso >= TODAY).sort((a, b) => a.iso.localeCompare(b.iso));
   const todays = upcoming.filter((g) => g.iso === TODAY);
-  const names = kind === "Employee" ? employees.filter((e) => e.status !== "Resigned").map((e) => e.name) : reminderCustomers.map(([, p]) => p);
+  const names = useMemo(
+    () =>
+      kind === "Employee"
+        ? liveEmployees.filter((e) => e.status !== "Resigned").map((e) => e.name)
+        : liveCustomers.map((c) => c.name),
+    [kind, liveEmployees, liveCustomers],
+  );
+  useEffect(() => {
+    if (!name && names.length > 0) setName(names[0]!);
+  }, [names, name]);
   const card = (title: string, list: Greeting[], icon: React.ReactNode) => (
     <Panel title={title} bodyClassName="p-0">{list.length ? <ul className="divide-y divide-border">{list.slice(0, 5).map((g) => <li key={g.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm"><span className="inline-flex min-w-0 items-center gap-2">{icon}<span className="truncate">{g.name}</span></span><span className="shrink-0 text-xs text-muted-foreground">{g.iso === TODAY ? "Today" : g.date.slice(0, 6)}</span></li>)}</ul> : <p className="p-4 text-sm text-muted-foreground">Nothing upcoming.</p>}</Panel>
   );
@@ -427,8 +510,16 @@ export function Greetings() {
           <div className="grid gap-4 md:grid-cols-2">
             <div className="grid gap-3">
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Recipient type"><Select value={kind} onValueChange={(v) => { const kk = v as typeof kind; setKind(kk); setName(kk === "Employee" ? (employees[0]?.name ?? "") : (reminderCustomers[0]?.[1] ?? "")); setTpl(kk === "Employee" ? "TPL-11" : "TPL-10"); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Employee">Employee</SelectItem><SelectItem value="Customer">Customer</SelectItem></SelectContent></Select></Field>
-                <Field label={kind}><Select value={name} onValueChange={setName}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{names.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent></Select></Field>
+                <Field label="Recipient type"><Select value={kind} onValueChange={(v) => { const kk = v as typeof kind; setKind(kk); setName(kk === "Employee" ? (liveEmployees.find((e) => e.status !== "Resigned")?.name ?? "") : (liveCustomers[0]?.name ?? "")); setTpl(kk === "Employee" ? "TPL-11" : "TPL-10"); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Employee">Employee</SelectItem><SelectItem value="Customer">Customer</SelectItem></SelectContent></Select></Field>
+                <Field label={kind}>
+                  <SearchableSelect
+                    value={name}
+                    onValueChange={setName}
+                    placeholder={`Select ${kind.toLowerCase()}`}
+                    searchPlaceholder={`Search ${kind.toLowerCase()}...`}
+                    options={Array.from(new Set(names)).map((n) => ({ value: n, label: n }))}
+                  />
+                </Field>
                 <Field label="Greeting type"><Select value={type} onValueChange={(v) => setType(v as Greeting["type"])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["Birthday", "Work anniversary", "Wedding anniversary", "Festival", "Business anniversary"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
                 <Field label="Channel"><Select value={channel} onValueChange={(v) => setChannel(v as Channel)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["WhatsApp", "Email", "Both"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
                 <Field label="Date" required><Input type="date" value={date} min={TODAY} onChange={(e) => setDate(e.target.value)} /></Field>

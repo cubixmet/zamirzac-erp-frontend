@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, Eye, Landmark, Plus, Receipt, Trash2, Upload, X } from "lucide-react";
+import { Camera, Check, Download, Eye, Landmark, Plus, Receipt, Ticket, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, KpiCard, Panel, StatusBadge } from "@/components/erp/primitives";
 import { DataTable, DetailGrid } from "@/components/erp/DataTable";
@@ -10,10 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, resolveMediaUrl } from "@/lib/api";
 import { useCan } from "@/lib/access";
+import { downloadAuthedFile } from "@/lib/download";
 import { inr } from "@/lib/format";
+import { dataUrlToFile } from "@/lib/utils";
 import { Person, sum } from "./common";
 import { useLiveEmployees } from "./attendance-sections";
 
@@ -39,7 +42,9 @@ type LiveExpenseClaim = {
   title: string;
   amount: number;
   notes: string;
-  status: "Submitted" | "Approved" | "Rejected" | "Paid";
+  status: "Submitted" | "Approved" | "Voucher Issued" | "Rejected" | "Paid";
+  settlementMode?: "Salary Payroll" | "Instant Voucher" | undefined;
+  voucherCode?: string | undefined;
   receiptUrl: string | null;
   approvedByName?: string;
   rejectionReason?: string;
@@ -47,17 +52,6 @@ type LiveExpenseClaim = {
   journalEntryNumber?: string;
   paymentAccountName?: string;
 };
-
-function dataUrlToFile(dataUrl: string, filename: string): File {
-  const parts = dataUrl.split(",");
-  const mimeMatch = parts[0]?.match(/:(.*?);/);
-  const mime = mimeMatch?.[1] || "image/jpeg";
-  const bstr = atob(parts[1] || "");
-  let n = bstr.length;
-  const u8 = new Uint8Array(n);
-  while (n--) u8[n] = bstr.charCodeAt(n);
-  return new File([u8], filename, { type: mime });
-}
 
 function mapClaim(c: any): LiveExpenseClaim {
   return {
@@ -73,6 +67,8 @@ function mapClaim(c: any): LiveExpenseClaim {
     amount: Number(c.amount) || 0,
     notes: c.notes || "",
     status: (c.status || "Submitted") as LiveExpenseClaim["status"],
+    settlementMode: c.settlement_mode || "Salary Payroll",
+    voucherCode: c.voucher_code || "",
     receiptUrl: c.receipt_url ? resolveMediaUrl(c.receipt_url) : c.receipt ? resolveMediaUrl(c.receipt) : null,
     approvedByName: c.approved_by || c.approved_by_name || "",
     rejectionReason: c.rejection_reason || "",
@@ -84,7 +80,7 @@ function mapClaim(c: any): LiveExpenseClaim {
 
 const statusBadge = (s: LiveExpenseClaim["status"]) => (
   <StatusBadge
-    status={s === "Paid" ? "paid" : s === "Approved" ? "approved" : s === "Rejected" ? "rejected" : "pending"}
+    status={s === "Paid" ? "paid" : s === "Approved" || s === "Voucher Issued" ? "approved" : s === "Rejected" ? "rejected" : "pending"}
     label={s}
   />
 );
@@ -243,6 +239,19 @@ export function ExpenseClaims() {
     }
   };
 
+  const handleIssueVoucher = async (c: LiveExpenseClaim) => {
+    setBusyId(c.backendId);
+    try {
+      const res = await api.post<any>(`/hr/expense-claims/${c.backendId}/issue-voucher/`, {});
+      toast.success(`Instant Voucher ${res?.voucher_code || ""} issued for ${c.id} (Cash payout pending)`);
+      loadClaims();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not issue voucher");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleConfirmReject = async () => {
     if (!rejectTarget) return;
     setBusyId(rejectTarget.backendId);
@@ -295,6 +304,7 @@ export function ExpenseClaims() {
 
   const submittedAmt = useMemo(() => sum(claims.filter((c) => c.status === "Submitted"), (c) => c.amount), [claims]);
   const approvedAmt = useMemo(() => sum(claims.filter((c) => c.status === "Approved"), (c) => c.amount), [claims]);
+  const voucherAmt = useMemo(() => sum(claims.filter((c) => c.status === "Voucher Issued"), (c) => c.amount), [claims]);
   const paidAmt = useMemo(() => sum(claims.filter((c) => c.status === "Paid"), (c) => c.amount), [claims]);
 
   return (
@@ -316,9 +326,9 @@ export function ExpenseClaims() {
 
       <div className="grid gap-3 sm:grid-cols-4">
         <KpiCard label="Pending review" value={inr(submittedAmt)} hint={`${claims.filter((c) => c.status === "Submitted").length} submitted`} />
-        <KpiCard label="Approved (next payroll)" value={inr(approvedAmt)} hint="Auto-added to Draft payroll" tone="up" />
-        <KpiCard label="Paid in payroll" value={inr(paidAmt)} hint={`${claims.filter((c) => c.status === "Paid").length} settled`} />
-        <KpiCard label="Total claims" value={String(claims.length)} />
+        <KpiCard label="Queued for salary" value={inr(approvedAmt)} hint="Auto-added to Draft payroll" tone="up" />
+        <KpiCard label="Voucher issued (unpaid)" value={inr(voucherAmt)} hint={`${claims.filter((c) => c.status === "Voucher Issued").length} awaiting cash`} />
+        <KpiCard label="Settled / Paid" value={inr(paidAmt)} hint={`${claims.filter((c) => c.status === "Paid").length} settled`} />
       </div>
 
       {!loading && claims.length === 0 ? (
@@ -349,16 +359,28 @@ export function ExpenseClaims() {
               onClick: (c) => setPreviewClaim(c),
             },
             {
-              label: "Approve for payroll",
+              label: "Approve for Month-End Salary",
               icon: <Check className="size-4" />,
               show: (c) => canApprove && c.status === "Submitted" && busyId !== c.backendId,
               onClick: (c) => void handleApprove(c),
             },
             {
-              label: "Pay now (Cash / Bank)",
+              label: "Issue Instant Voucher",
+              icon: <Ticket className="size-4" />,
+              show: (c) => canApprove && c.status === "Submitted" && busyId !== c.backendId,
+              onClick: (c) => void handleIssueVoucher(c),
+            },
+            {
+              label: "Pay Now / Mark Voucher Paid (Cash/Bank)",
               icon: <Landmark className="size-4" />,
-              show: (c) => canApprove && c.status === "Approved" && !c.payrollRunCode && busyId !== c.backendId,
+              show: (c) => canApprove && ["Submitted", "Approved", "Voucher Issued"].includes(c.status) && !c.payrollRunCode && busyId !== c.backendId,
               onClick: (c) => setPayTarget(c),
+            },
+            {
+              label: "Download Claim Voucher (A4)",
+              icon: <Download className="size-4" />,
+              show: (c) => ["Approved", "Voucher Issued", "Paid"].includes(c.status),
+              onClick: (c) => void downloadAuthedFile(`/hr/expense-claims/${c.backendId}/voucher-pdf/?paper=a4`, `${c.voucherCode || c.id}_voucher.pdf`, `Downloading ${c.voucherCode || c.id} voucher...`),
             },
             {
               label: "Reject",
@@ -375,13 +397,15 @@ export function ExpenseClaims() {
               <DetailGrid
                 items={[
                   ["Claim ID", c.id],
+                  ["Voucher No.", c.voucherCode || "—"],
+                  ["Settlement Mode", c.settlementMode || "Salary Payroll"],
                   ["Employee", c.empName || getEmp(c.emp)?.name || c.emp],
                   ["Date & Time", `${c.date}${c.time !== "—" ? ` at ${c.time}` : ""}`],
                   ["Category", c.category],
                   ["Item / Reason", c.title],
                   ["Amount", inr(c.amount)],
                   ["Status", statusBadge(c.status)],
-                  ["Settlement", c.journalEntryNumber ? `${c.journalEntryNumber} (${c.paymentAccountName || "Paid directly"})` : c.payrollRunCode || (c.status === "Approved" ? "Queued for next payroll" : "—")],
+                  ["Settlement Ref", c.journalEntryNumber ? `${c.journalEntryNumber} (${c.paymentAccountName || "Paid directly"})` : c.payrollRunCode || (c.status === "Approved" ? "Queued for next salary payroll" : c.status === "Voucher Issued" ? "Voucher handed to employee — mark Paid on cash settlement" : "—")],
                   ["Reviewed By", c.approvedByName || "—"],
                   ["Notes", c.notes || "—"],
                   ...(c.rejectionReason ? [["Rejection Reason", c.rejectionReason] as [string, string]] : []),
@@ -483,14 +507,17 @@ export function ExpenseClaims() {
           <form onSubmit={handleSubmitClaim} className="space-y-3">
             {employees.length > 1 ? (
               <Field label="Employee">
-                <Select value={empCode} onValueChange={setEmpCode}>
-                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {employees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>{e.name} ({e.id})</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  value={empCode}
+                  onValueChange={setEmpCode}
+                  placeholder="Select employee"
+                  searchPlaceholder="Search employee name or code..."
+                  options={employees.map((e) => ({
+                    value: e.id,
+                    label: `${e.name} (${e.id})`,
+                    keywords: [e.name, e.id].filter(Boolean),
+                  }))}
+                />
               </Field>
             ) : null}
             <div className="grid grid-cols-2 gap-3">
@@ -544,6 +571,10 @@ export function ExpenseClaims() {
               {showCamera ? (
                 <LiveCameraCapture
                   autoStart
+                  defaultFacingMode="environment"
+                  overlayMode="none"
+                  captureLabel="Capture Bill Photo"
+                  capturedLabel="Bill Captured"
                   onCapture={(b64) => {
                     const f = dataUrlToFile(b64, `bill_${Date.now()}.jpg`);
                     setReceiptFile(f);

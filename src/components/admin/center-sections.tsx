@@ -23,6 +23,9 @@ type ClientNotif = Notif & { isBroadcast?: boolean };
 let store: ClientNotif[] = [];
 let hasFetched = false;
 let isFetching = false;
+let lastAlertSyncAt = 0;
+let pollUsersCount = 0;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 const subs = new Set<() => void>();
 
 export const notifStore = {
@@ -31,10 +34,15 @@ export const notifStore = {
   subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
 };
 
-export async function fetchNotifications(force: boolean = false) {
+export async function fetchNotifications(force: boolean = false, syncAlerts: boolean = false) {
   if (isFetching || (!force && hasFetched) || !getAccessToken()) return;
   isFetching = true;
   try {
+    const now = Date.now();
+    if (syncAlerts || (!hasFetched && now - lastAlertSyncAt > 45_000)) {
+      lastAlertSyncAt = now;
+      await notificationsApi.syncAlerts().catch(() => {});
+    }
     const list = await notificationsApi.list();
     if (Array.isArray(list)) {
       hasFetched = true;
@@ -60,7 +68,22 @@ export async function fetchNotifications(force: boolean = false) {
 
 export function useNotifications() {
   useEffect(() => {
-    fetchNotifications();
+    void fetchNotifications(false, true);
+    pollUsersCount += 1;
+    if (!pollTimer && typeof window !== "undefined") {
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === "visible" && getAccessToken()) {
+          void fetchNotifications(true, true);
+        }
+      }, 60_000);
+    }
+    return () => {
+      pollUsersCount = Math.max(0, pollUsersCount - 1);
+      if (pollUsersCount === 0 && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
   }, []);
   return useSyncExternalStore(notifStore.subscribe, notifStore.get, notifStore.get);
 }

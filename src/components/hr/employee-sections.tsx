@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { inr } from "@/lib/format";
 import type { Attachment } from "@/data/sales";
@@ -74,6 +75,7 @@ const mapBackendEmployee = (e: any): Employee => {
   const initials = e.initials || (e.name ? e.name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() : "EM");
 
   return {
+    pk: e.id,
     id: e.code || `EMP-${e.id}`,
     name: e.name || "Employee",
     initials,
@@ -100,6 +102,8 @@ const mapBackendEmployee = (e: any): Employee => {
     conveyance,
     special,
     gross,
+    pfApplicable: e.pf_applicable ?? true,
+    esiApplicable: e.esi_applicable ?? true,
     manager: e.manager_name || "General Manager",
     type: (e.employment_type === "Contract" ? "Contract" : "Full-time") as Employee["type"],
     vehicle: (e.vehicle_type === "Company Vehicle" ? "Company Vehicle" : e.vehicle_type === "None" ? "None" : "Own Vehicle") as Employee["vehicle"],
@@ -1015,11 +1019,15 @@ export function EmployeeDetail({ id }: { id: string }) {
   });
 
   const [openSalaryModal, setOpenSalaryModal] = useState(false);
+  const [ctcSplitPolicy, setCtcSplitPolicy] = useState({ basicPct: 50, hraPct: 20, convPct: 10 });
+  const [ctcMonthlyTarget, setCtcMonthlyTarget] = useState<number>(0);
   const [salaryForm, setSalaryForm] = useState({
     basic: 0,
     hra: 0,
     conveyance: 0,
     special: 0,
+    pfApplicable: true,
+    esiApplicable: true,
     bank: "",
     account: "",
     uan: "",
@@ -1228,16 +1236,40 @@ export function EmployeeDetail({ id }: { id: string }) {
   };
 
   const openEditSalary = () => {
+    const grossInit = Number(e.basic || 0) + Number(e.hra || 0) + Number(e.conveyance || 0) + Number(e.special || 0);
+    setCtcMonthlyTarget(e.gross || grossInit || 0);
     setSalaryForm({
       basic: e.basic || 0,
       hra: e.hra || 0,
       conveyance: e.conveyance || 0,
       special: e.special || 0,
+      pfApplicable: e.pfApplicable !== false,
+      esiApplicable: e.esiApplicable !== false,
       bank: e.bank || "",
       account: "",
       uan: e.uan || "",
     });
+    api.get<any>("/hr/policy/")
+      .then((res) => {
+        if (res) {
+          setCtcSplitPolicy({
+            basicPct: Number(res.ctc_basic_pct ?? 50),
+            hraPct: Number(res.ctc_hra_pct ?? 20),
+            convPct: Number(res.ctc_conveyance_pct ?? 10),
+          });
+        }
+      })
+      .catch(() => {});
     setOpenSalaryModal(true);
+  };
+
+  const applyCtcBreakup = (grossAmt: number) => {
+    const total = Math.max(0, Number(grossAmt) || 0);
+    const basic = Math.round((total * ctcSplitPolicy.basicPct) / 100);
+    const hra = Math.round((total * ctcSplitPolicy.hraPct) / 100);
+    const conveyance = Math.round((total * ctcSplitPolicy.convPct) / 100);
+    const special = Math.max(0, total - basic - hra - conveyance);
+    setSalaryForm((prev) => ({ ...prev, basic, hra, conveyance, special }));
   };
 
   const handleSaveSalary = async (ev: React.FormEvent) => {
@@ -1251,6 +1283,8 @@ export function EmployeeDetail({ id }: { id: string }) {
         conveyance: salaryForm.conveyance,
         special_allowance: salaryForm.special,
         gross_salary: calculatedGross,
+        pf_applicable: salaryForm.pfApplicable,
+        esi_applicable: salaryForm.esiApplicable,
         bank_name: salaryForm.bank,
         uan: salaryForm.uan,
       };
@@ -1912,35 +1946,75 @@ export function EmployeeDetail({ id }: { id: string }) {
 
       {/* SALARY EDIT DIALOG */}
       <Dialog open={openSalaryModal} onOpenChange={setOpenSalaryModal}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit Salary & Bank Structure</DialogTitle>
-            <DialogDescription>Configure monthly remuneration breakdown and disbursement account details.</DialogDescription>
+            <DialogDescription>Enter monthly CTC to auto-calculate India breakup percentages, toggle PF/ESI applicability, and save bank details.</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveSalary} className="space-y-4 py-2">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Basic Salary (₹)</Label>
-                <Input type="number" min="0" value={salaryForm.basic} onChange={(ev) => setSalaryForm({ ...salaryForm, basic: Number(ev.target.value) })} />
+            <div className="rounded-md border border-primary/20 bg-primary/5 p-3 space-y-2">
+              <Label className="text-xs font-semibold uppercase tracking-wide text-primary">India CTC Breakup Calculator</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="Enter monthly CTC / Gross (₹)"
+                  value={ctcMonthlyTarget || ""}
+                  onChange={(ev) => {
+                    const v = Number(ev.target.value) || 0;
+                    setCtcMonthlyTarget(v);
+                    applyCtcBreakup(v);
+                  }}
+                />
+                <Button type="button" size="sm" variant="outline" onClick={() => applyCtcBreakup(ctcMonthlyTarget)}>
+                  Auto-Split
+                </Button>
               </div>
-              <div className="space-y-1">
-                <Label>HRA (₹)</Label>
-                <Input type="number" min="0" value={salaryForm.hra} onChange={(ev) => setSalaryForm({ ...salaryForm, hra: Number(ev.target.value) })} />
-              </div>
-              <div className="space-y-1">
-                <Label>Conveyance Allowance (₹)</Label>
-                <Input type="number" min="0" value={salaryForm.conveyance} onChange={(ev) => setSalaryForm({ ...salaryForm, conveyance: Number(ev.target.value) })} />
-              </div>
-              <div className="space-y-1">
-                <Label>Special Allowance (₹)</Label>
-                <Input type="number" min="0" value={salaryForm.special} onChange={(ev) => setSalaryForm({ ...salaryForm, special: Number(ev.target.value) })} />
-              </div>
-              <div className="space-y-1 sm:col-span-2 rounded-md bg-muted/40 p-2.5">
-                <div className="flex justify-between text-sm">
-                  <span className="font-medium text-muted-foreground">Calculated Monthly Gross:</span>
-                  <span className="font-semibold text-primary">{inr(Number(salaryForm.basic || 0) + Number(salaryForm.hra || 0) + Number(salaryForm.conveyance || 0) + Number(salaryForm.special || 0))}</span>
+              <p className="text-[11px] text-muted-foreground">
+                Default split: Basic {ctcSplitPolicy.basicPct}% · HRA {ctcSplitPolicy.hraPct}% · Conveyance {ctcSplitPolicy.convPct}% · Special {Math.max(0, 100 - ctcSplitPolicy.basicPct - ctcSplitPolicy.hraPct - ctcSplitPolicy.convPct)}%
+              </p>
+            </div>
+
+            {(() => {
+              const liveGross = Number(salaryForm.basic || 0) + Number(salaryForm.hra || 0) + Number(salaryForm.conveyance || 0) + Number(salaryForm.special || 0);
+              const pct = (val: number) => (liveGross > 0 ? `${Math.round((Number(val || 0) / liveGross) * 100)}%` : "0%");
+              return (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label>Basic Salary (₹) <span className="text-xs text-muted-foreground">({pct(salaryForm.basic)})</span></Label>
+                    <Input type="number" min="0" value={salaryForm.basic} onChange={(ev) => setSalaryForm({ ...salaryForm, basic: Number(ev.target.value) })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>HRA (₹) <span className="text-xs text-muted-foreground">({pct(salaryForm.hra)})</span></Label>
+                    <Input type="number" min="0" value={salaryForm.hra} onChange={(ev) => setSalaryForm({ ...salaryForm, hra: Number(ev.target.value) })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Conveyance Allowance (₹) <span className="text-xs text-muted-foreground">({pct(salaryForm.conveyance)})</span></Label>
+                    <Input type="number" min="0" value={salaryForm.conveyance} onChange={(ev) => setSalaryForm({ ...salaryForm, conveyance: Number(ev.target.value) })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Special Allowance (₹) <span className="text-xs text-muted-foreground">({pct(salaryForm.special)})</span></Label>
+                    <Input type="number" min="0" value={salaryForm.special} onChange={(ev) => setSalaryForm({ ...salaryForm, special: Number(ev.target.value) })} />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2 rounded-md bg-muted/40 p-2.5">
+                    <div className="flex justify-between text-sm">
+                      <span className="font-medium text-muted-foreground">Calculated Monthly Gross:</span>
+                      <span className="font-semibold text-primary">{inr(liveGross)}</span>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              );
+            })()}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
+                <span>PF Applicable (12%)</span>
+                <Switch checked={salaryForm.pfApplicable} onCheckedChange={(v) => setSalaryForm({ ...salaryForm, pfApplicable: v })} />
+              </label>
+              <label className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
+                <span>ESI Applicable (0.75%)</span>
+                <Switch checked={salaryForm.esiApplicable} onCheckedChange={(v) => setSalaryForm({ ...salaryForm, esiApplicable: v })} />
+              </label>
               <div className="space-y-1">
                 <Label>Bank Name</Label>
                 <Input value={salaryForm.bank} onChange={(ev) => setSalaryForm({ ...salaryForm, bank: ev.target.value })} placeholder="e.g. HDFC Bank" />
